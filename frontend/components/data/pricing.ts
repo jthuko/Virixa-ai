@@ -1,4 +1,4 @@
-export type PlanKey = "starter" | "growth" | "pro";
+export type PlanKey = "starter" | "growth" | "scale";
 
 export const pricingPlans: Record<
   PlanKey,
@@ -27,8 +27,8 @@ export const pricingPlans: Record<
     credits: "120 AI video credits",
     socialAccounts: "3 social accounts",
   },
-  pro: {
-    name: "Pro",
+  scale: {
+    name: "Scale",
     price: "$149/month",
     description: "For teams scaling short-form content.",
     perks: ["300 AI video credits", "5 social accounts", "5 videos/day"],
@@ -40,7 +40,7 @@ export const pricingPlans: Record<
 export function getPlanByKey(plan: string | null | undefined) {
   const normalized = plan?.toLowerCase();
 
-  if (normalized === "starter" || normalized === "growth" || normalized === "pro") {
+  if (normalized === "starter" || normalized === "growth" || normalized === "scale") {
     return pricingPlans[normalized as PlanKey];
   }
 

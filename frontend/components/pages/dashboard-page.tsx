@@ -1,15 +1,24 @@
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { AppShell } from "../layout/app-shell";
 import { StatCard } from "../ui/stat-card";
+import { getPlanLabel, getSelectedPlanKey, getStoredDevUser, isDevModeEnabled } from "../../lib/dev-auth";
 
 export function DashboardPage() {
+  const user = getStoredDevUser();
+  const devModeEnabled = isDevModeEnabled();
+  const selectedPlan = getSelectedPlanKey();
+
+  if (!user && devModeEnabled) {
+    return <Navigate to="/login" replace />;
+  }
+
   return (
     <AppShell title="Dashboard">
       <div className="grid gap-6 lg:grid-cols-4">
         <StatCard label="Videos Generated" value="184" accent="sky" />
         <StatCard label="Videos Remaining This Month" value="116" accent="violet" />
         <StatCard label="Connected Social Accounts" value="3" accent="sky" />
-        <StatCard label="Subscription Plan" value="Growth" accent="violet" />
+        <StatCard label="Subscription Plan" value={getPlanLabel(selectedPlan)} accent="violet" />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">

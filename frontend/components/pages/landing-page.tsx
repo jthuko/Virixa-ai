@@ -1,7 +1,10 @@
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageShell } from "../ui/page-shell";
 import { SectionHeading } from "../ui/section-heading";
 import { pricingPlans } from "../data/pricing";
+import { fetchSubscriptionPlans, type SubscriptionPlanDto } from "../../lib/api";
+import { isDevModeEnabled } from "../../lib/dev-auth";
 
 const steps = [
   {
@@ -33,34 +36,81 @@ const features = [
   },
 ];
 
-const tiers = [
-  {
-    key: "starter",
-    name: "Starter",
-    price: pricingPlans.starter.price,
-    description: pricingPlans.starter.description,
-    perks: pricingPlans.starter.perks,
-    featured: false,
-  },
-  {
-    key: "growth",
-    name: "Growth",
-    price: pricingPlans.growth.price,
-    description: pricingPlans.growth.description,
-    perks: pricingPlans.growth.perks,
-    featured: true,
-  },
-  {
-    key: "pro",
-    name: "Pro",
-    price: pricingPlans.pro.price,
-    description: pricingPlans.pro.description,
-    perks: pricingPlans.pro.perks,
-    featured: false,
-  },
-];
-
 export function LandingPage() {
+  const [subscriptionPlans, setSubscriptionPlans] = useState<SubscriptionPlanDto[]>([]);
+  const [plansError, setPlansError] = useState<string | null>(null);
+  const devModeEnabled = isDevModeEnabled();
+
+  useEffect(() => {
+    let isMounted = true;
+
+    fetchSubscriptionPlans()
+      .then((plans) => {
+        if (isMounted) {
+          setSubscriptionPlans(plans);
+          setPlansError(null);
+        }
+      })
+      .catch(() => {
+        if (isMounted) {
+          setPlansError("Using local pricing copy while the backend is unavailable.");
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const tiers = useMemo(() => {
+    const plans = subscriptionPlans.length > 0 ? subscriptionPlans : [];
+
+    const fallbackTiers = [
+      {
+        key: "starter",
+        name: "Starter",
+        price: pricingPlans.starter.price,
+        description: pricingPlans.starter.description,
+        perks: pricingPlans.starter.perks,
+        featured: false,
+      },
+      {
+        key: "growth",
+        name: "Growth",
+        price: pricingPlans.growth.price,
+        description: pricingPlans.growth.description,
+        perks: pricingPlans.growth.perks,
+        featured: true,
+      },
+      {
+        key: "scale",
+        name: "Scale",
+        price: pricingPlans.scale.price,
+        description: pricingPlans.scale.description,
+        perks: pricingPlans.scale.perks,
+        featured: false,
+      },
+    ];
+
+    if (plans.length === 0) {
+      return fallbackTiers;
+    }
+
+    return plans.map((plan, index) => ({
+      key: plan.name.toLowerCase(),
+      name: plan.name,
+      price: `$${plan.monthlyPrice.toFixed(0)}/month`,
+      description: `${plan.monthlyCredits} monthly credits • ${plan.maxSocialAccounts} social account${plan.maxSocialAccounts === 1 ? "" : "s"}`,
+      perks: [
+        `${plan.monthlyCredits} monthly credits`,
+        `${plan.maxSocialAccounts} social account${plan.maxSocialAccounts === 1 ? "" : "s"}`,
+        `${plan.maxVideosPerDay} video${plan.maxVideosPerDay === 1 ? "" : "s"} per day`,
+        "Priority onboarding",
+        "Usage analytics",
+      ],
+      featured: index === 1,
+    }));
+  }, [subscriptionPlans]);
   return (
     <PageShell>
       <header className="mx-auto flex max-w-7xl items-center justify-between px-6 py-6 lg:px-8">
@@ -179,6 +229,7 @@ export function LandingPage() {
             title="Simple plans for every stage of growth"
             description="Virixa AI uses prepaid credits for every video because each generation has real processing costs."
           />
+          {plansError ? <p className="text-sm text-slate-500">{plansError}</p> : null}
           <div className="grid gap-6 lg:grid-cols-3">
             {tiers.map((tier) => (
               <div key={tier.name} className={`rounded-3xl border p-6 shadow-sm ${tier.featured ? "border-sky-400 bg-slate-950 text-white" : "border-slate-200 bg-white text-slate-900"}`}>
