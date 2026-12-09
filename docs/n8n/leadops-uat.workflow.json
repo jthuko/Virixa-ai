@@ -1,0 +1,81 @@
+﻿{
+  "id": "VirixaLeadOps001",
+  "name": "Virixa LeadOps UAT correlation round trip",
+  "active": false,
+  "nodes": [
+    {
+      "id": "bb144281-bf21-4c87-a681-3fc409176844",
+      "name": "Private Virixa request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "130628e1-9f1a-42ed-bdec-e83658c349f4",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "virixa-leadops-uat",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VirixaLeadOpsKey1",
+          "name": "Virixa local dispatch"
+        }
+      }
+    },
+    {
+      "id": "9dd8fc71-1399-46bf-9fb8-4136fd535117",
+      "name": "Report synthetic completion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.body.callbackUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Virixa-Callback",
+              "value": "={{ $json.body.callbackToken }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { organizationId: $json.body.organizationId, executionId: $json.body.executionId, correlationId: $json.body.correlationId, eventId: $json.body.executionId, sentAt: $now.toISO(), status: 'Succeeded' } }}",
+        "options": {
+          "timeout": 5000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Private Virixa request": {
+      "main": [
+        [
+          {
+            "node": "Report synthetic completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "pinData": {}
+}
