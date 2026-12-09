@@ -534,6 +534,33 @@ public sealed partial class OrganizationsController
         }
     }
 
+    private async Task<bool> CancelQueuedIntake(WorkflowExecution execution, Guid actor, DateTimeOffset now, CancellationToken ct)
+    {
+        var organizationId = execution.OrganizationId;
+        var key = "leadops-intake:" + execution.Id.ToString("N");
+        var message = await db.Set<OutboxMessage>().SingleOrDefaultAsync(row => row.OrganizationId == organizationId
+            && row.OperationKey == key && row.MessageType == QueuedIntakeMessage && row.DispatchedAt == null, ct);
+        if (message is null) return false;
+
+        var reservationKey = "workflow:" + execution.Id.ToString("N");
+        var hold = await db.Set<UsageReservation>().SingleAsync(row => row.OrganizationId == organizationId
+            && row.WorkflowExecutionId == execution.Id && row.IdempotencyKey == reservationKey, ct);
+        if (hold.Status == "Held")
+            await usage.Resolve(hold, new UsageAccounting.UsageOutcome("Cancelled", 0, 0, 0), now, ct);
+        execution.Status = "Cancelled";
+        execution.CompletedAt = now;
+        message.DispatchedAt = now;
+        message.PayloadJson = "{}";
+        message.LeaseOwnerId = null;
+        message.LeaseExpiresAt = null;
+        db.Add(new AuditLog
+        {
+            OrganizationId = organizationId, UserId = actor, EntityId = execution.Id,
+            EntityType = nameof(WorkflowExecution), CorrelationId = execution.CorrelationId, Action = "LeadOpsIntakeCancelled"
+        });
+        return true;
+    }
+
     private sealed record QueuedIntake(Guid ExecutionId, LeadInput Request, Guid? ActorId, string Fingerprint);
 
     [HttpGet("{organizationId:guid}/leadops/leads")]
@@ -614,7 +641,7 @@ public sealed partial class OrganizationsController
                 DecisionReason = canManage || item.AssignedToUserId == actor ? item.DecisionReason : null
             }).ToListAsync(cancellationToken);
         var retryRows = await db.Set<AuditLog>().Where(entry => entry.OrganizationId == organizationId
-                && entry.EntityId == executionId && entry.Action == "LeadOpsFinalizationRetryScheduled")
+                && entry.EntityId == executionId && (entry.Action == "LeadOpsFinalizationRetryScheduled" || entry.Action == "LeadOpsIntakeRetryScheduled"))
             .OrderBy(entry => entry.CreatedAt).ThenBy(entry => entry.Id).Select(entry => entry.MetadataJson)
             .ToListAsync(cancellationToken);
         var retryHistory = retryRows.Where(json => json is not null).Select(json => JsonSerializer.Deserialize<JsonElement>(json!));

@@ -1,12 +1,12 @@
-import { LeadOpsWorkspace } from "./leadops-workspace";
+import { LeadOpsWorkspace, OrganizationProfile, type LeadOpsView } from "./leadops-workspace";
 import { OrganizationUsage } from "./organization-usage";
 import { OrganizationMembers } from "./organization-members";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { apiRequest, authenticatedMutation } from "../lib/auth";
 
 type Organization = { id: string; name: string; role: string };
 
-export function OrganizationWorkspace({ children, showMembers, showUsage, leadOpsView }: { children: ReactNode; showMembers: boolean; showUsage: boolean; leadOpsView?: "workflows" | "leads" | "executions" | "approvals" }) {
+export function OrganizationWorkspace({ showMembers, showUsage, leadOpsView }: { showMembers: boolean; showUsage: boolean; leadOpsView?: LeadOpsView }) {
   const [organizations, setOrganizations] = useState<Organization[] | null>(null);
   const [selected, setSelected] = useState("");
   const [creating, setCreating] = useState(false);
@@ -81,13 +81,18 @@ export function OrganizationWorkspace({ children, showMembers, showUsage, leadOp
         </button>
         {createFailed && <p role="alert" className="text-sm text-red-700">Organization creation failed.</p>}
       </form>
-      {activeOrganization && showMembers && ["Owner", "Administrator"].includes(activeOrganization.role)
-        ? <OrganizationMembers key={selected} id={selected} role={activeOrganization.role} />
+      {activeOrganization && showMembers
+        ? <div key={selected}>
+            <OrganizationProfile id={selected} canManage={["Owner", "Administrator"].includes(activeOrganization.role)}
+              onNameChange={name => setOrganizations(list => list?.map(item => item.id === selected ? { ...item, name } : item) ?? null)} />
+            {["Owner", "Administrator"].includes(activeOrganization.role) &&
+              <OrganizationMembers id={selected} role={activeOrganization.role} />}
+          </div>
         : activeOrganization && showUsage
           ? <OrganizationUsage key={selected} id={selected} />
           : activeOrganization && leadOpsView
             ? <LeadOpsWorkspace key={selected + leadOpsView} id={selected} role={activeOrganization.role} view={leadOpsView} />
-            : activeOrganization && children}
+            : null}
     </>
   );
 }

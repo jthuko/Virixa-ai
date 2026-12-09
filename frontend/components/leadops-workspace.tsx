@@ -38,8 +38,13 @@ function useLeadOpsData<T>(path: string | null) {
   return result?.path === path ? result : undefined;
 }
 
-export function LeadOpsWorkspace({ id, role, view }: { id: string; role: string; view: "workflows" | "leads" | "executions" | "approvals" }) {
+export type LeadOpsView = "workflows" | "leads" | "executions" | "approvals" | "overview" | "schedules" | "integrations";
+
+export function LeadOpsWorkspace({ id, role, view }: { id: string; role: string; view: LeadOpsView }) {
   const root = `/api/organizations/${id}/leadops`;
+  if (view === "overview") return <Overview root={root} />;
+  if (view === "integrations") return <Integrations root={root} />;
+  if (view === "schedules") return <Schedules root={root} canManage={role === "Owner" || role === "Administrator"} />;
   if (view === "workflows") return <Workflows organizationId={id} root={root} canManage={role === "Owner" || role === "Administrator"} />;
   if (view === "leads") return <Leads root={root} />;
   if (view === "approvals") return <Approvals root={root} />;
@@ -324,4 +329,170 @@ function Approvals({ root }: { root: string }) {
       </>}
     </section>)}
   </div>;
+}
+
+type Overview = { leads: number; workflows: number; pendingApprovals: number; executions: { status: string; count: number }[] };
+type IntegrationStatus = { webhook: boolean; websiteForm: boolean; privateDispatch: boolean; simulatedAi: boolean };
+type Schedule = {
+  id: string; name: string; workflowId: string; isActive: boolean; zone: string; localTime: string;
+  missedPolicy: string; overlapPolicy: string; nextRunAt: string | null;
+  lead: { name: string; email: string | null; phone: string | null } | null;
+};
+type ScheduleHistory = { occurrences: { occurrence: string; outcome: string; executionId: string | null }[]; executions: Execution[] };
+
+function Overview({ root }: { root: string }) {
+  const data = useLeadOpsData<Overview>(root + "/overview");
+  if (data?.error) return <p role="alert">Overview could not be loaded.</p>;
+  if (!data?.data) return <p role="status">Loading organization overview…</p>;
+  return <div className="space-y-5">
+    <dl className="grid gap-4 sm:grid-cols-3">
+      {([["Leads", data.data.leads], ["Active workflows", data.data.workflows], ["Pending approvals", data.data.pendingApprovals]] as const).map(([label, value]) =>
+        <div key={label} className="rounded-xl border border-slate-200 bg-white p-4">
+          <dt>{label}</dt><dd className="mt-1 text-2xl font-semibold text-sky-700">{value.toLocaleString()}</dd>
+        </div>)}
+    </dl>
+    <h2 className="font-semibold">Workflow executions</h2>
+    {data.data.executions.length === 0 ? <p>No executions yet.</p> :
+      <ul className="divide-y rounded-xl border border-slate-200 bg-white px-4">{data.data.executions.map(item =>
+        <li key={item.status} className="flex justify-between gap-4 py-2"><span>{item.status}</span><span>{item.count.toLocaleString()}</span></li>)}</ul>}
+  </div>;
+}
+
+function Integrations({ root }: { root: string }) {
+  const result = useLeadOpsData<IntegrationStatus>(root + "/integrations");
+  if (result?.error) return <p role="alert">Integration status could not be loaded.</p>;
+  if (!result?.data) return <p role="status">Loading integration status…</p>;
+  const rows = [
+    ["Signed webhook", result.data.webhook ? "Configured" : "Requires a signing key"],
+    ["Signed website form", result.data.websiteForm ? "Configured" : "Requires a signing key"],
+    ["Private n8n", result.data.privateDispatch ? "Configured" : "Unavailable for this organization"],
+    ["AI assistance", result.data.simulatedAi ? "Development simulator available" : "Unavailable"],
+  ];
+  return <dl className="divide-y rounded-xl border border-slate-200 bg-white px-4">{rows.map(([name, status]) =>
+    <div key={name} className="flex flex-wrap justify-between gap-2 py-3"><dt className="font-medium">{name}</dt><dd>{status}</dd></div>)}</dl>;
+}
+
+function Schedules({ root, canManage }: { root: string; canManage: boolean }) {
+  const [revision, setRevision] = useState(0);
+  const [editing, setEditing] = useState<string>();
+  const [selected, setSelected] = useState<string>();
+  const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+  const result = useLeadOpsData<Schedule[]>(root + "/schedules?v=" + revision);
+  const workflows = useLeadOpsData<Workflow[]>(canManage ? root + "/workflows" : null);
+  const history = useLeadOpsData<ScheduleHistory>(selected ? root + "/schedules/" + selected + "/history?v=" + revision : null);
+  const schedule = result?.data?.find(item => item.id === editing);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const value = (key: string) => String(fields.get(key) ?? "");
+    setSaving(true);
+    setMessage("");
+    try {
+      const response = await authenticatedMutation(root + "/schedules" + (editing ? "/" + editing : ""), {
+        name: value("name"), workflowId: value("workflow"), timeZone: value("zone"), localTime: value("time"),
+        missedPolicy: value("missed"), overlapPolicy: value("overlap"), active: fields.has("active"),
+        lead: { ...schedule?.lead, name: value("leadName"), email: value("leadEmail") || null, phone: value("leadPhone") || null }
+      }, editing ? "PUT" : "POST");
+      if (!response.ok) {
+        setMessage(response.status === 402 ? "An active paid subscription is required." :
+          response.status === 409 ? "That schedule name is already used or capacity was reached." : "Schedule could not be saved.");
+        return;
+      }
+      setEditing(undefined);
+      form.reset();
+      setRevision(current => current + 1);
+      setMessage("Schedule saved.");
+    } catch {
+      setMessage("Schedule service is unavailable.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (result?.error) return <p role="alert">Schedules could not be loaded.</p>;
+  if (!result?.data) return <p role="status">Loading schedules…</p>;
+  return <div className="grid gap-5">
+    {result.data.length === 0 ? <p>No schedules yet.</p> : <ul className="divide-y rounded-xl border border-slate-200 bg-white px-4">
+      {result.data.map(item => <li className="flex flex-wrap justify-between gap-3 py-3" key={item.id}>
+        <div><p className="font-semibold">{item.name}</p><p className="text-sm">
+          {item.localTime.slice(0, 5)} {item.zone} · {item.nextRunAt ? "Next " + new Date(item.nextRunAt).toLocaleString() : "Inactive"}
+        </p></div>
+        <div className="flex gap-4">
+          {canManage && <button type="button" className="text-sky-700 underline" onClick={() => setEditing(item.id)}>Edit</button>}
+          <button type="button" className="text-sky-700 underline" onClick={() => setSelected(item.id)}>History</button>
+        </div>
+      </li>)}
+    </ul>}
+    {selected && <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <h2 className="font-semibold">Schedule history</h2>
+      {history?.error ? <p role="alert">History could not be loaded.</p> : !history?.data ? <p role="status">Loading history…</p> :
+        history.data.occurrences.length === 0 ? <p>No past occurrences.</p> :
+          <ul>{history.data.occurrences.map(item => <li key={item.occurrence}>
+            {new Date(item.occurrence).toLocaleString()} · {history.data?.executions.find(row => row.id === item.executionId)?.status ?? item.outcome}
+          </li>)}</ul>}
+    </section>}
+    {canManage && <form key={editing ?? "new"} onSubmit={save} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
+      <h2 className="font-semibold sm:col-span-2">{schedule ? "Edit schedule" : "New daily schedule"}</h2>
+      <Field label="Schedule name"><input name="name" required maxLength={160} defaultValue={schedule?.name} className={inputClass} /></Field>
+      <Field label="Workflow"><select name="workflow" required defaultValue={schedule?.workflowId ?? ""} className={inputClass}>
+        <option value="" disabled>Select a workflow</option>
+        {workflows?.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></Field>
+      <Field label="Local time"><input type="time" name="time" required defaultValue={schedule?.localTime.slice(0, 5) ?? "09:00"} className={inputClass} /></Field>
+      <Field label="Time zone"><input name="zone" required maxLength={100} defaultValue={schedule?.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone} className={inputClass} /></Field>
+      <Field label="Missed occurrences"><select name="missed" defaultValue={schedule?.missedPolicy ?? "Skip"} className={inputClass}>
+        <option value="Skip">Skip missed occurrences</option><option value="RunOnce">Run once after recovery</option>
+      </select></Field>
+      <Field label="Overlapping occurrences"><select name="overlap" defaultValue={schedule?.overlapPolicy ?? "Skip"} className={inputClass}>
+        <option value="Skip">Skip while an earlier execution is open</option><option value="Allow">Allow overlap</option>
+      </select></Field>
+      <Field label="Lead name"><input name="leadName" required defaultValue={schedule?.lead?.name} maxLength={200} className={inputClass} /></Field>
+      <Field label="Lead email"><input name="leadEmail" type="email" defaultValue={schedule?.lead?.email ?? ""} maxLength={320} className={inputClass} /></Field>
+      <Field label="Lead phone"><input name="leadPhone" type="tel" defaultValue={schedule?.lead?.phone ?? ""} maxLength={50} className={inputClass} /></Field>
+      <label className="flex items-center gap-2"><input name="active" type="checkbox" defaultChecked={schedule?.isActive ?? true} /> Active</label>
+      <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+        <button type="submit" className={buttonClass} disabled={saving || !workflows?.data?.length}>Save schedule</button>
+        {editing && <button type="button" className="underline" onClick={() => setEditing(undefined)}>New schedule</button>}
+      </div>
+      {message && <p role="status" className="sm:col-span-2">{message}</p>}
+    </form>}
+  </div>;
+}
+
+export function OrganizationProfile({ id, canManage, onNameChange }: { id: string; canManage: boolean; onNameChange: (name: string) => void }) {
+  const path = "/api/organizations/" + id + "/settings";
+  const [revision, setRevision] = useState(0);
+  const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+  const result = useLeadOpsData<{ name: string; timeZone: string }>(path + "?v=" + revision);
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setSaving(true);
+    setMessage("");
+    try {
+      const response = await authenticatedMutation(path, { name: data.get("name"), timeZone: data.get("zone") }, "PATCH");
+      if (!response.ok) { setMessage("Organization settings could not be saved. Check the name and time zone."); return; }
+      const updated = await response.json();
+      onNameChange(updated.name);
+      setMessage("Organization settings saved.");
+      setRevision(current => current + 1);
+    } catch {
+      setMessage("Organization settings service is unavailable.");
+    } finally {
+      setSaving(false);
+    }
+  }
+  if (result?.error) return <p role="alert">Organization settings could not be loaded.</p>;
+  if (!result?.data) return <p role="status">Loading organization settings…</p>;
+  if (!canManage) return <p>{result.data.name} · {result.data.timeZone}</p>;
+  return <form key={revision} onSubmit={save} className="mb-5 grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
+    <Field label="Organization name"><input name="name" className={inputClass} required maxLength={200} defaultValue={result.data.name} /></Field>
+    <Field label="Organization time zone"><input name="zone" className={inputClass} required maxLength={100} defaultValue={result.data.timeZone} /></Field>
+    <div><button className={buttonClass} disabled={saving}>Save settings</button></div>
+    {message && <p role="status">{message}</p>}
+  </form>;
 }

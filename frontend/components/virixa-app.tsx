@@ -1,16 +1,22 @@
 "use client";
 
-import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { LandingPage } from "./pages/landing-page";
 import { DashboardPreviewPage } from "./pages/dashboard-preview-page";
 import { AccessPage } from "./pages/auth/access-page";
 import { SolutionCards } from "./ui/solution-cards";
 import { WorkspaceSession } from "./workspace-session";
+import type { LeadOpsView } from "./leadops-workspace";
 import { OrganizationWorkspace } from "./organization-workspace";
 import { AppShell, workspaceNavigation } from "./layout/app-shell";
 import { PrivacyPolicyPage } from "./pages/footer/privacy-policy-page";
 import { TermsPage } from "./pages/footer/terms-page";
 import { ContactPage } from "./pages/footer/contact-page";
+
+const views: Record<string, LeadOpsView> = {
+  "/dashboard": "overview", "/workflows": "workflows", "/leads": "leads", "/executions": "executions",
+  "/approvals": "approvals", "/schedules": "schedules", "/integrations": "integrations",
+};
 
 export function VirixaApp() {
   return (
@@ -32,10 +38,7 @@ export function VirixaApp() {
             <WorkspaceSession>
               <AppShell title={label}>
                 <OrganizationWorkspace showMembers={path === "/settings"} showUsage={path === "/usage" || path === "/billing"}
-                  leadOpsView={path === "/leads" ? "leads" : path === "/workflows" ? "workflows" : path === "/executions" ? "executions" : path === "/approvals" ? "approvals" : undefined}>
-                  <p className="text-slate-700">LeadOps is in development.</p>
-                  <Link to="/dashboard-preview" className="mt-4 inline-block font-semibold text-sky-700 hover:underline">View dashboard preview</Link>
-                </OrganizationWorkspace>
+                  leadOpsView={views[path]} />
               </AppShell>
             </WorkspaceSession>
           } />

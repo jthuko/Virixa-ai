@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Virixa.Api.Data;
 using Virixa.Api.Usage;
 
-var uatCommand = args is ["--leadops-uat", "check" or "initialize" or "rotate" or "reset" or "plan-reset"] ? args[1] : null;
+var uatCommand = args is ["--leadops-uat", "check" or "initialize" or "rotate" or "reset" or "plan-reset" or "benchmark"] ? args[1] : null;
 if (args.Contains("--leadops-uat") && uatCommand is null) throw new ArgumentException("Invalid UAT command.");
 var builder = WebApplication.CreateBuilder(uatCommand is null ? args : []);
 

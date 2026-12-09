@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Virixa.Api")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+c2c59873b776623b5a45483182a0c04d38649363")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+745ba202f50637b7fe8778d7875527b169908809")]
 [assembly: System.Reflection.AssemblyProductAttribute("Virixa.Api")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Virixa.Api")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -53,6 +53,11 @@ internal static class LeadOpsTestEnvironment
             if (command == "check") return;
             var users = scope.ServiceProvider.GetRequiredService<UserManager<Account>>();
             await CheckOwnership(db, users, ct);
+            if (command == "benchmark")
+            {
+                await ProvisionBenchmark(scope.ServiceProvider, db, ct);
+                return;
+            }
             if (command is "reset" or "plan-reset")
             {
                 var ids = Enumerable.Range(1, Organizations.Length).Select(FixtureId).ToArray();
@@ -256,6 +261,64 @@ internal static class LeadOpsTestEnvironment
         if (LeadOpsOrchestration.Configured(services.GetRequiredService<IConfiguration>()))
             await Publish(1, 101, "UAT / Private n8n orchestration", approval: true, orchestration: true);
         Console.WriteLine("Six organizations, nine Identity accounts and supported LeadOps fixtures initialized.");
+    }
+
+    private static async Task ProvisionBenchmark(IServiceProvider services, AppDbContext db, CancellationToken ct)
+    {
+        var controller = ActivatorUtilities.CreateInstance<OrganizationsController>(services);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { RequestServices = services }
+        };
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (index, account) in new[] { (11, 101), (12, 106) })
+        {
+            var organizationId = FixtureId(index);
+            var name = $"UAT benchmark {index}";
+            var actor = FixtureId(account);
+            if (await db.Set<Organization>().AnyAsync(row => (row.Id == organizationId && row.Name != name)
+                || (row.Name == name && row.Id != organizationId), ct))
+                throw new InvalidOperationException("An existing organization conflicts with the benchmark fixture.");
+            await using (var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct))
+            {
+                if (!await db.Set<Organization>().AnyAsync(row => row.Id == organizationId, ct))
+                {
+                    db.Add(new Organization { Id = organizationId, Name = name, TimeZone = "UTC", Status = "Active" });
+                    db.Add(new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = organizationId, UserId = actor,
+                        Status = "Active", Role = "Owner" });
+                    var plan = new AutomationPlan
+                    {
+                        Id = FixtureId(200 + index), Name = PlanPrefix + index, Currency = "USD", MonthlyPrice = 1,
+                        MonthlyWorkflowExecutions = 1000, MaxActiveWorkflows = 2, MaxTeamMembers = 1, IsActive = true
+                    };
+                    var key = FixturePrefix + index;
+                    var start = now.AddMinutes(-1);
+                    var end = start.AddDays(30);
+                    var sub = new OrganizationSubscription
+                    {
+                        Id = Guid.NewGuid(), OrganizationId = organizationId, AutomationPlanId = plan.Id, Status = "Active",
+                        CurrentPeriodStart = start, CurrentPeriodEnd = end, StripeSubscriptionId = key
+                    };
+                    db.AddRange(plan, sub, new BillingPeriod
+                    {
+                        Id = Guid.NewGuid(), OrganizationId = organizationId, OrganizationSubscriptionId = sub.Id, StartsAt = start, EndsAt = end
+                    }, new OrganizationPayment
+                    {
+                        Id = Guid.NewGuid(), OrganizationId = organizationId, OrganizationSubscriptionId = sub.Id, Currency = "USD",
+                        Amount = 1, Status = "Succeeded", StripePaymentId = key, CreatedAt = start
+                    });
+                    await db.SaveChangesAsync(ct);
+                }
+                await transaction.CommitAsync(ct);
+            }
+            if (await db.Set<Workflow>().AnyAsync(row => row.OrganizationId == organizationId && row.Name == "Synthetic benchmark", ct)) continue;
+            controller.HttpContext.User = new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor.ToString())], "LeadOpsLocalBenchmark"));
+            RequireValue(await controller.PublishLeadOpsWorkflow(organizationId, new("Synthetic benchmark", null, 10,
+                [new("emailDomain", "equals", "benchmark.example.test", 20, 1)],
+                [new(actor, 10, null, null, 1)]), ct), "publish benchmark workflow");
+        }
+        Console.WriteLine("Two isolated synthetic benchmark tenants are ready.");
     }
 
     private static async Task Reset(AppDbContext db, Guid[] ids, CancellationToken ct)

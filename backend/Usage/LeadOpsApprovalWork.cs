@@ -152,7 +152,13 @@ internal sealed class LeadOpsApprovalWork(
             message.Attempts++;
             var controller = ActivatorUtilities.CreateInstance<OrganizationsController>(scope.ServiceProvider);
             await controller.RunQueuedIntake(message, failure, MaxAttempts, now, cancellationToken);
-            if (message.DispatchedAt is null) message.AvailableAt = NextAttempt(message, now);
+            if (message.DispatchedAt is null)
+            {
+                message.AvailableAt = NextAttempt(message, now);
+                var executionId = Guid.TryParse(message.OperationKey["leadops-intake:".Length..], out var parsed) ? parsed : (Guid?)null;
+                RecordAttempt(db, message, executionId, "LeadOpsIntakeRetryScheduled", failure, now);
+            }
+            EnsureLeaseCurrent(message);
             ReleaseLease(message);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -191,9 +197,16 @@ internal sealed class LeadOpsApprovalWork(
             RecordAttempt(db, message, execution.Id,
                 failure is null ? "LeadOpsFinalizationSucceeded" : "LeadOpsFinalizationFailed", failure, now);
         }
+        EnsureLeaseCurrent(message);
         ReleaseLease(message);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static void EnsureLeaseCurrent(OutboxMessage message)
+    {
+        if (message.LeaseExpiresAt <= DateTimeOffset.UtcNow)
+            throw new InvalidOperationException("The LeadOps work lease expired before commit.");
     }
 
     private static void ReleaseLease(OutboxMessage message)

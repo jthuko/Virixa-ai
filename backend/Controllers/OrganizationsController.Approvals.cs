@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -116,7 +116,8 @@ public sealed partial class OrganizationsController
             await CompleteApproval(approval, "Cancelled", UserId, "Execution cancelled by an authorized operator.", now, cancellationToken);
         else if (approval?.Status == "Approved" && execution.Status is "Queued" or "RetryScheduled")
             await LeadOpsApprovalWork.Cancel(db, approval, execution, UserId, now, cancellationToken);
-        else
+        else if (execution.Status is not ("Queued" or "RetryScheduled") ||
+            !await CancelQueuedIntake(execution, UserId, now, cancellationToken))
             return Conflict("The execution cannot be cancelled in its current state.");
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

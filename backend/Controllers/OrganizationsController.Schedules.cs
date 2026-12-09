@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Globalization;
 using System.Text.Json;
@@ -15,10 +15,11 @@ public sealed partial class OrganizationsController
     [HttpGet("{organizationId:guid}/leadops/schedules")]
     public async Task<IActionResult> ListSchedules(Guid organizationId, CancellationToken ct)
     {
-        if (await GetRole(organizationId, ct) is null) return NotFound();
+        var role = await GetRole(organizationId, ct);
+        if (role is null) return NotFound();
         var rows = await db.Set<WorkflowTrigger>().AsNoTracking().Where(row => row.OrganizationId == organizationId
             && row.TriggerType == DailyTrigger).OrderBy(row => row.CreatedAt).Take(100).ToListAsync(ct);
-        return Ok(rows.Select(ScheduleView));
+        return Ok(rows.Select(row => ScheduleView(row, role is Owner or Administrator)));
     }
 
     [HttpPost("{organizationId:guid}/leadops/schedules")]
@@ -34,7 +35,8 @@ public sealed partial class OrganizationsController
     [HttpGet("{organizationId:guid}/leadops/schedules/{scheduleId:guid}/history")]
     public async Task<IActionResult> ScheduleHistory(Guid organizationId, Guid scheduleId, CancellationToken ct)
     {
-        if (await GetRole(organizationId, ct) is null) return NotFound();
+        var role = await GetRole(organizationId, ct);
+        if (role is null) return NotFound();
         if (!await db.Set<WorkflowTrigger>().AnyAsync(row => row.OrganizationId == organizationId
                 && row.Id == scheduleId && row.TriggerType == DailyTrigger, ct)) return NotFound();
         var prefix = ScheduleKey(scheduleId);
@@ -94,7 +96,7 @@ public sealed partial class OrganizationsController
             request.OverlapPolicy, request.Lead, UserId, NextOccurrence(zone, time, now)));
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return Ok(ScheduleView(trigger));
+        return Ok(ScheduleView(trigger, canManage: true));
     }
 
     internal async Task AdmitScheduledOccurrence(Guid organizationId, Guid scheduleId, CancellationToken ct)
@@ -186,12 +188,13 @@ public sealed partial class OrganizationsController
     private static ScheduleConfig ReadSchedule(WorkflowTrigger row) =>
         JsonSerializer.Deserialize<ScheduleConfig>(row.ConfigurationJson) ?? throw new InvalidOperationException("Missing schedule configuration.");
 
-    private static object ScheduleView(WorkflowTrigger row)
+    private static object ScheduleView(WorkflowTrigger row, bool canManage)
     {
         var config = ReadSchedule(row);
         return new
         {
             row.Id, row.WorkflowId, row.IsActive, config.Name, config.Zone, config.LocalTime, config.MissedPolicy, config.OverlapPolicy,
+            Lead = canManage ? config.Lead : null,
             NextRunAt = row.IsActive ? (DateTimeOffset?)config.NextRunAt : null
         };
     }

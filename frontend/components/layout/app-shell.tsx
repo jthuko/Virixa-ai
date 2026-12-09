@@ -3,7 +3,7 @@ import { Link, NavLink } from "react-router-dom";
 
 export const workspaceNavigation = [
   ["Overview", "/dashboard"], ["Solutions", "/solutions"], ["Workflows", "/workflows"],
-  ["Leads", "/leads"], ["Executions", "/executions"], ["Approvals", "/approvals"],
+  ["Leads", "/leads"], ["Schedules", "/schedules"], ["Executions", "/executions"], ["Approvals", "/approvals"],
   ["Integrations", "/integrations"], ["Usage", "/usage"], ["Billing", "/billing"], ["Settings", "/settings"],
 ] as const;
 
