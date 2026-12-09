@@ -5,6 +5,7 @@ using Virixa.Api.Models;
 
 namespace Virixa.Api.Controllers;
 
+[NonController]
 [ApiController]
 [Route("[controller]")]
 public class UsersController : ControllerBase
@@ -73,6 +74,7 @@ public class UsersController : ControllerBase
     }
 }
 
+[NonController]
 [ApiController]
 [Route("[controller]")]
 public class SubscriptionPlansController : ControllerBase
@@ -112,6 +114,7 @@ public class SubscriptionPlansController : ControllerBase
     }
 }
 
+[NonController]
 [ApiController]
 [Route("[controller]")]
 public class ProjectsController : ControllerBase
@@ -152,6 +155,7 @@ public class ProjectsController : ControllerBase
     }
 }
 
+[NonController]
 [ApiController]
 [Route("[controller]")]
 public class SocialAccountsController : ControllerBase
@@ -192,6 +196,7 @@ public class SocialAccountsController : ControllerBase
     }
 }
 
+[NonController]
 [ApiController]
 [Route("[controller]")]
 public class CreditTransactionsController : ControllerBase
@@ -231,6 +236,7 @@ public class CreditTransactionsController : ControllerBase
     }
 }
 
+[NonController]
 [ApiController]
 [Route("[controller]")]
 public class VideoJobsController : ControllerBase
@@ -271,6 +277,7 @@ public class VideoJobsController : ControllerBase
     }
 }
 
+[NonController]
 [ApiController]
 [Route("[controller]")]
 public class GeneratedVideosController : ControllerBase
@@ -310,6 +317,7 @@ public class GeneratedVideosController : ControllerBase
     }
 }
 
+[NonController]
 [ApiController]
 [Route("[controller]")]
 public class PaymentsController : ControllerBase

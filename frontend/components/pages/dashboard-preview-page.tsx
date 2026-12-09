@@ -2,58 +2,58 @@ import { Link } from "react-router-dom";
 import { PageShell } from "../ui/page-shell";
 import { StatCard } from "../ui/stat-card";
 
+const metrics = [
+  ["Active workflows", "3"], ["Workflow executions this month", "148"],
+  ["Successful executions", "142"], ["Failed executions", "6"],
+  ["Pending approvals", "4"], ["AI credits remaining", "74"], ["Connected integrations", "2"],
+];
+
+const executions = [
+  { id: "demo-104", status: "Succeeded", trigger: "Website lead form", started: "14:02:01 UTC", completed: "14:02:03 UTC", steps: "Validate and deduplicate → qualify → assign", rule: "Known business domain and requested service", ai: "No", approval: "Not required", usage: "1 execution, 0 AI credits", error: "None" },
+  { id: "demo-103", status: "Awaiting approval", trigger: "Webhook submission", started: "13:51:12 UTC", completed: "In progress", steps: "Validate → qualify → classify intent → request approval", rule: "High-value routing threshold", ai: "Yes, intent classification", approval: "Pending team review", usage: "1 execution, 1 AI credit", error: "None" },
+  { id: "demo-102", status: "Failed", trigger: "Manual lead entry", started: "13:34:42 UTC", completed: "13:34:47 UTC", steps: "Validate → qualify → assign", rule: "Service region and routing group", ai: "No", approval: "Not required", usage: "1 execution, 0 AI credits", error: "The destination did not accept the assignment." },
+];
+
 export function DashboardPreviewPage() {
   return (
     <PageShell>
-      <div className="mx-auto flex max-w-7xl flex-col gap-8 px-6 py-8 lg:px-8">
-        <div className="flex flex-col gap-4 rounded-[2rem] border border-slate-200 bg-white p-8 shadow-sm sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.35em] text-sky-600">Dashboard Preview</p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">A polished overview of the Virixa AI workspace</h1>
-            <p className="mt-3 max-w-2xl text-lg leading-8 text-slate-600">
-              This preview is read-only and intended for public visitors exploring the product experience.
-            </p>
-          </div>
-          <Link to="/signup" className="inline-flex rounded-full bg-sky-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-sky-700">
-            Choose Your Plan
-          </Link>
+      <main className="mx-auto max-w-7xl px-6 py-10 lg:px-8">
+        <Link to="/" className="text-sm font-semibold text-sky-700 hover:underline">Back to Virixa AI</Link>
+        <header className="mt-6 rounded-3xl bg-slate-950 p-7 text-white sm:p-10">
+          <p className="text-sm font-semibold text-sky-300">Demonstration data</p>
+          <h1 className="mt-2 text-4xl font-semibold tracking-tight">Dashboard preview</h1>
+          <p className="mt-3 max-w-xl text-slate-300">Explore sample workflow metrics and open an execution to see its rules, approvals, and usage.</p>
+        </header>
+        <div className="my-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {metrics.map(([label, value]) => <StatCard key={label} label={label} value={value} />)}
         </div>
-
-        <div className="grid gap-6 lg:grid-cols-4">
-          <StatCard label="Videos Generated" value="184" accent="sky" />
-          <StatCard label="Videos Remaining This Month" value="116" accent="violet" />
-          <StatCard label="Connected Social Accounts" value="3" accent="sky" />
-          <StatCard label="Subscription Plan" value="Growth" accent="violet" />
-        </div>
-
-        <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-          <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-xl font-semibold text-slate-900">Recent Activity</h2>
-            <p className="mt-1 text-sm text-slate-600">Sample activity from an automated content workflow.</p>
-            <div className="mt-6 space-y-3">
-              {[
-                ["New video generated", "2 hours ago"],
-                ["Scheduled post published", "Today"],
-                ["Account connected", "Yesterday"],
-              ].map(([item, time]) => (
-                <div key={item} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-                  <span className="text-sm font-medium text-slate-700">{item}</span>
-                  <span className="text-sm text-slate-500">{time}</span>
-                </div>
-              ))}
-            </div>
+        <section aria-labelledby="executions-title">
+          <h2 id="executions-title" className="mb-4 text-2xl font-semibold">Sample executions</h2>
+          <div className="space-y-3">
+            {executions.map((execution) => (
+              <details key={execution.id} className="rounded-2xl border border-slate-200 bg-white p-5">
+                <summary className="cursor-pointer font-semibold">
+                  <span className="ml-2">LeadOps qualification</span>
+                  <span className="ml-3 text-sm font-medium text-sky-700">{execution.status}</span>
+                </summary>
+                <dl className="mt-4 grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {[
+                    ["Execution", execution.id], ["Trigger", execution.trigger], ["Status", execution.status],
+                    ["Started", execution.started], ["Completed", execution.completed], ["Steps", execution.steps],
+                    ["Rules evaluated", execution.rule], ["AI used", execution.ai], ["Approval", execution.approval],
+                    ["Usage consumed", execution.usage], ["Error details", execution.error],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <dt className="text-sm font-semibold text-slate-600">{label}</dt>
+                      <dd className="mt-1 text-sm text-slate-950">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            ))}
           </div>
-
-          <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-xl font-semibold text-slate-900">What this preview shows</h2>
-            <ul className="mt-4 space-y-3 text-sm leading-7 text-slate-600">
-              <li>• Public-facing product experience</li>
-              <li>• Subscription-first workflow overview</li>
-              <li>• Clean dashboard structure for future auth</li>
-            </ul>
-          </div>
-        </div>
-      </div>
+        </section>
+      </main>
     </PageShell>
   );
 }

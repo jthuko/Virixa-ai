@@ -1,15 +1,18 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Virixa.Api.Models.Automation;
 using Microsoft.EntityFrameworkCore;
 using Virixa.Api.Models;
 
 namespace Virixa.Api.Data;
 
-public class AppDbContext : DbContext
+public class AppDbContext : IdentityDbContext<Account, IdentityRole<Guid>, Guid>
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
     }
 
-    public DbSet<User> Users => Set<User>();
+    public new DbSet<User> Users => Set<User>();
     public DbSet<SubscriptionPlan> SubscriptionPlans => Set<SubscriptionPlan>();
     public DbSet<UserSubscription> UserSubscriptions => Set<UserSubscription>();
     public DbSet<Project> Projects => Set<Project>();
@@ -22,6 +25,11 @@ public class AppDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        AutomationModel.Configure(modelBuilder);
+
+        modelBuilder.Entity<CreditTransaction>().Property(x => x.Amount).HasPrecision(18, 2);
+        modelBuilder.Entity<Payment>().Property(x => x.Amount).HasPrecision(18, 2);
+        modelBuilder.Entity<SubscriptionPlan>().Property(x => x.MonthlyPrice).HasPrecision(18, 2);
 
         modelBuilder.Entity<User>()
             .HasIndex(u => u.Email)

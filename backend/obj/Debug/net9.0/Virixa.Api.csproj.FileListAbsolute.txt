@@ -330,3 +330,4 @@ C:\Users\John\Documents\GitHub\Virixa-ai\backend\obj\Debug\net9.0\refint\Virixa.
 C:\Users\John\Documents\GitHub\Virixa-ai\backend\obj\Debug\net9.0\Virixa.Api.pdb
 C:\Users\John\Documents\GitHub\Virixa-ai\backend\obj\Debug\net9.0\Virixa.Api.genruntimeconfig.cache
 C:\Users\John\Documents\GitHub\Virixa-ai\backend\obj\Debug\net9.0\ref\Virixa.Api.dll
+C:\Users\John\Documents\GitHub\Virixa-ai\backend\obj\Debug\net9.0\swae.build.ex.cache

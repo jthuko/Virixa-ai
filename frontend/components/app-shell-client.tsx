@@ -1,18 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { VirixaApp } from "./virixa-app";
 
+const subscribe = () => () => {};
+const clientSnapshot = () => true;
+const serverSnapshot = () => false;
+
 export function AppShellClient() {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  if (!mounted) {
-    return null;
-  }
-
-  return <VirixaApp />;
+  const mounted = useSyncExternalStore(subscribe, clientSnapshot, serverSnapshot);
+  return mounted ? <VirixaApp /> : null;
 }

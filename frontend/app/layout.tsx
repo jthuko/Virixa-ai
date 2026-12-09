@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Virixa AI | AI Video Automation",
+  title: "Virixa AI | Business Workflow Automation",
   description:
-    "Virixa AI is a modern platform for building autonomous video automation systems with AI-powered workflows.",
+    "Business workflow automation with deterministic rules, selective AI, and human approval.",
 };
 
 export default function RootLayout({
