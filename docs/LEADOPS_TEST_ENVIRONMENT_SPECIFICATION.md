@@ -1,4 +1,4 @@
-﻿# Local LeadOps test environment
+# Local LeadOps test environment
 
 Provisioning is Windows-only and requires the Development environment, Windows Integrated Authentication, and the local SQL Server catalog VirixaAI_Validation with reviewed migrations applied. Startup uses the backend HTTP launch profile and the frontend development command. The scripts check their own managed processes before starting new ones.
 
@@ -10,3 +10,4 @@ The reset script defaults to a preview and accepts -WhatIf. Deletion and reseedi
 
 The n8n readiness probe is advisory. Commercial licensing remains unresolved.
 
+Explicit initialization also replenishes sample approvals when fewer than five actionable requests remain on the demo approval workflow. It creates fresh synthetic leads and normal execution charges. Existing lead history, decisions and allowance consumption are preserved.

@@ -25,3 +25,13 @@ Manual and both signed sources support opt-in asynchronous admission. Send Prefe
 
 The [reusable UAT environment](LEADOPS_TEST_ENVIRONMENT_SPECIFICATION.md) provisions sample data through the same LeadOps workflows and usage accounting.
 
+
+## Schedules, private orchestration and ambiguous leads
+
+Schedule definitions are organization-scoped. Workflow schedule admission uses the same paid entitlement, usage reservation and deterministic processing as manual intake. The authenticated overview, schedule management, organization settings, integration configuration status and workflow version editor use real organization-owned API data.
+
+The development AI simulator runs only for opted-in workflows when the qualification score is below the threshold, no assignment matches and inquiry text is present. It treats inquiry text as data, validates bounded structured output and leaves qualification, assignment and approvals under deterministic application control. AI accounting reserves the worst-case simulated units and reconciles actual units. The private n8n example exposes no lead content and performs a synthetic callback after approval.
+
+## Phase 7 operator experience
+
+The overview filters persisted activity by date and reports existing states. Lead listings support source filtering and score, date and activity sorting. Authorized teams can add notes and managers can reassign eligible leads with an audit record. Workflow drafts, deterministic sample evaluation and explicit publication are distinct operator actions. Organization setup links these features and retains progress. Daily schedules support optional start dates and separate pause and resume actions.

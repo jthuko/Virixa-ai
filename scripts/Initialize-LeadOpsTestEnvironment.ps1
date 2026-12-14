@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([switch]$RotatePasswords, [switch]$UseExistingBuild)
 
 . (Join-Path $PSScriptRoot 'LeadOpsTestEnvironment.Common.ps1')
@@ -27,7 +27,9 @@ try {
                 $password = 'Vx!9' + [Convert]::ToBase64String($random)
                 [pscredential]::new("$account@virixa.test", (ConvertTo-SecureString $password -AsPlainText -Force))
             }
-            $credentials | Export-Clixml -LiteralPath $credentialPath
+            $writing = $credentialPath + '.writing'
+            $credentials | Export-Clixml -LiteralPath $writing
+            Move-Item -LiteralPath $writing -Destination $credentialPath
         } finally { $rng.Dispose() }
     }
 
@@ -38,7 +40,9 @@ try {
 
     if ($RotatePasswords) {
         Invoke-UatCommand 'rotate' $passwords
-        [IO.File]::Replace($pending, $script:UatCredentials, $null)
+        $backup = Join-Path $script:UatState 'credentials.previous.clixml'
+        [IO.File]::Replace($pending, $script:UatCredentials, $backup)
+        Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue
         Write-Host 'UAT passwords rotated for all nine fixture accounts.'
     } else {
         Invoke-UatCommand 'initialize' $passwords
@@ -47,5 +51,3 @@ try {
     if ($passwords) { $passwords.Clear() }
     $lock.Dispose()
 }
-
-

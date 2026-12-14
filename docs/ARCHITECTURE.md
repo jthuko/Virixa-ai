@@ -15,3 +15,7 @@ The API owns tenant identity, membership, authorization, billing entitlements, c
 Use bounded retries, leases, backoff, timeout recovery and stable operation IDs. Reconcile an unknown external outcome before retrying an action. Treat deployment, commercial licensing, provider integrations and tenant runtime enforcement as explicit milestones.
 
 Approved LeadOps finalization runs through the [SQL outbox worker](WORKFLOW_EXECUTION_ARCHITECTURE.md). Refresh the execution after approval to see its final status.
+
+## Phase 7 organization workflows
+
+Scoped workflow drafts and onboarding progress use the existing SQL audit trail. Explicit publication still creates immutable workflow versions. Sample evaluation calls the deterministic qualification and assignment engine without admitting executable work. In-app notifications reuse organization membership and are written within the lead processing transaction. [Recovery behavior](OPERATIONAL_RECOVERY.md).

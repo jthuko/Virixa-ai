@@ -7,6 +7,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Data.SqlClient;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Virixa.Api.Models.Automation;
@@ -34,12 +36,29 @@ public sealed partial class OrganizationsController
             .ToListAsync(cancellationToken);
     }
 
+
+    [HttpGet("{organizationId:guid}/leadops/workflows/{workflowId:guid}")]
+    public async Task<IActionResult> GetPublishedLeadOpsWorkflow(Guid organizationId, Guid workflowId, CancellationToken ct)
+    {
+        var role = await GetRole(organizationId, ct);
+        if (role is null) return NotFound();
+        if (role is not (Owner or Administrator)) return Forbid();
+        var config = await (from version in db.Set<WorkflowVersion>()
+            join workflow in db.Set<Workflow>() on new { version.OrganizationId, Id = version.WorkflowId }
+                equals new { workflow.OrganizationId, workflow.Id }
+            where version.OrganizationId == organizationId && version.WorkflowId == workflowId && version.PublishedAt != null
+                && workflow.WorkflowTemplateId == LeadOpsTemplateId
+            orderby version.VersionNumber descending
+            select version.ConfigurationJson).FirstOrDefaultAsync(ct);
+        return config is null ? NotFound() : Ok(JsonSerializer.Deserialize<PublishLeadOpsRequest>(config));
+    }
+
     [HttpPost("{organizationId:guid}/leadops/workflows")]
     [ValidateAntiForgeryToken]
     public async Task<ActionResult<WorkflowView>> PublishLeadOpsWorkflow(
         Guid organizationId, PublishLeadOpsRequest request, CancellationToken cancellationToken)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         // The template lock serializes first-time template creation across tenants.
         await LockResource("Virixa:LeadOpsTemplate", cancellationToken);
         await usage.LockOrganization(organizationId, cancellationToken);
@@ -108,6 +127,7 @@ public sealed partial class OrganizationsController
                 ConfigurationJson = "{}", RequiresApproval = true
             });
         RecordAudit(organizationId, workflow.Id, "LeadOpsVersionPublished", nameof(Workflow));
+        RecordAudit(organizationId, request.WorkflowId ?? organizationId, DraftPublished, nameof(Workflow));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new WorkflowView(workflow.Id, workflow.Name, workflow.Status);
@@ -121,7 +141,7 @@ public sealed partial class OrganizationsController
         if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 128)
             return BadRequest("An Idempotency-Key of up to 128 characters is required.");
 
-        return await SubmitLeadCore(organizationId, workflowId, request, idempotencyKey, "manual", UserId, cancellationToken);
+        return await SubmitWithAdmission(organizationId, workflowId, request, idempotencyKey, "manual", UserId, cancellationToken);
     }
 
 
@@ -160,7 +180,7 @@ public sealed partial class OrganizationsController
 
         if (payload is null) return BadRequest("A lead payload is required.");
         if (!TryValidateModel(payload)) return ValidationProblem(ModelState);
-        return await SubmitLeadCore(organizationId, workflowId, payload, eventId, source, null, cancellationToken);
+        return await SubmitWithAdmission(organizationId, workflowId, payload, eventId, source, null, cancellationToken);
     }
 
     private static readonly JsonSerializerOptions SignedIntakeJson = new(JsonSerializerDefaults.Web)
@@ -175,6 +195,46 @@ public sealed partial class OrganizationsController
             UserId = actorId, Action = action, CorrelationId = Guid.NewGuid()
         });
 
+    private async Task<ActionResult<IntakeView>> SubmitWithAdmission(Guid organizationId, Guid workflowId, LeadInput request,
+        string idempotencyKey, string source, Guid? actorId, CancellationToken ct)
+    {
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        waiting.CancelAfter(TimeSpan.FromSeconds(20));
+        RateLimitLease lease;
+        try { lease = await admission.Acquire(waiting.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return IntakeBusy(); }
+
+        using (lease)
+        {
+            if (!lease.IsAcquired) return IntakeBusy();
+            for (var attempt = 1; ; attempt++)
+            {
+                try { return await SubmitLeadCore(organizationId, workflowId, request, idempotencyKey, source, actorId, ct); }
+                catch (Exception error) when (!ct.IsCancellationRequested && IsIntakeContention(error))
+                {
+                    db.ChangeTracker.Clear();
+                    if (attempt >= 3) return IntakeBusy();
+                    await Task.Delay(Random.Shared.Next(25, 126) * attempt, ct);
+                }
+            }
+        }
+    }
+
+    private ObjectResult IntakeBusy()
+    {
+        Response.Headers.RetryAfter = "2";
+        return StatusCode(StatusCodes.Status503ServiceUnavailable, "Lead intake is busy. Retry using the same operation key.");
+    }
+
+    private static bool IsIntakeContention(Exception error)
+    {
+        for (Exception? current = error; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException { Number: -2 or 1205 or 1222 or 51000 }) return true;
+        }
+        return false;
+    }
+
     private async Task<ActionResult<IntakeView>> SubmitLeadCore(Guid organizationId, Guid workflowId, LeadInput request,
         string idempotencyKey, string source, Guid? actorId, CancellationToken cancellationToken)
     {
@@ -184,7 +244,7 @@ public sealed partial class OrganizationsController
         if (name.Length == 0 || (email.Length == 0 && phone.Length == 0))
             return BadRequest("Lead name and an email or phone are required.");
 
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await usage.LockOrganization(organizationId, cancellationToken);
         if (actorId.HasValue)
         {
@@ -366,25 +426,7 @@ public sealed partial class OrganizationsController
         var email = Normalize(request.Email);
         var phone = NormalizePhone(request.Phone);
         var configuration = JsonSerializer.Deserialize<PublishLeadOpsRequest>(version.ConfigurationJson)!;
-        var fields = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["name"] = name, ["email"] = email, ["phone"] = phone, ["emailDomain"] = email.Split('@').Last(),
-            ["company"] = Normalize(request.Company), ["source"] = source, ["region"] = Normalize(request.Region),
-            ["service"] = Normalize(request.Service), ["urgency"] = Normalize(request.Urgency),
-            ["message"] = Normalize(request.Message), ["budget"] = request.Budget?.ToString(CultureInfo.InvariantCulture) ?? ""
-        };
-        var evaluations = configuration.Qualification.OrderBy(rule => rule.Priority)
-            .Select(rule => new { rule.Field, rule.Operator, rule.Priority, rule.Points, Matched = Matches(rule, fields) }).ToArray();
-        var score = evaluations.Where(rule => rule.Matched).Sum(rule => rule.Points);
-        var targetIds = configuration.Assignments.Select(rule => rule.AccountId).Distinct().ToArray();
-        var activeTargets = await Memberships.Where(member => member.OrganizationId == organizationId
-                && member.Status == Active && targetIds.Contains(member.UserId))
-            .Select(member => member.UserId).ToListAsync(cancellationToken);
-        var assignment = configuration.Assignments.OrderBy(rule => rule.Priority).FirstOrDefault(rule =>
-            activeTargets.Contains(rule.AccountId) && (rule.MinimumScore is null || score >= rule.MinimumScore)
-            && (rule.Service is null || fields["service"] == Normalize(rule.Service))
-            && (rule.Region is null || fields["region"] == Normalize(rule.Region)));
-
+        var (evaluations, score, assignment) = await EvaluateRules(organizationId, configuration, request, source, cancellationToken);
         var step = await db.Set<WorkflowStep>().SingleAsync(item => item.OrganizationId == organizationId
             && item.WorkflowVersionId == version.Id && item.StepType == "Qualify", cancellationToken);
         var completedQualificationAt = DateTimeOffset.UtcNow;
@@ -399,6 +441,12 @@ public sealed partial class OrganizationsController
             Status = configuration.RequiresApproval ? "AwaitingApproval" : assignment is not null ? "Assigned" : score >= configuration.QualificationThreshold ? "Qualified" : "NeedsReview"
         };
         db.Add(lead);
+        if (!configuration.RequiresApproval && assignment is not null)
+            db.Add(new Notification
+            {
+                OrganizationId = organizationId, UserId = assignment.AccountId, Type = "LeadAssigned",
+                Message = "A new lead was assigned to you."
+            });
         var qualification = new WorkflowStepExecution
         {
             Id = Guid.NewGuid(), OrganizationId = organizationId, WorkflowExecutionId = execution.Id, WorkflowVersionId = version.Id,
@@ -446,6 +494,12 @@ public sealed partial class OrganizationsController
                 RequestedAt = completedQualificationAt
             };
             db.Add(approval);
+            if (reviewer is Guid reviewerId)
+                db.Add(new Notification
+                {
+                    OrganizationId = organizationId, UserId = reviewerId, Type = "ApprovalRequested",
+                    Message = "A LeadOps workflow is waiting for your approval."
+                });
             db.Add(new LeadActivity
             {
                 OrganizationId = organizationId, LeadId = lead.Id, WorkflowExecutionId = execution.Id,
@@ -461,6 +515,57 @@ public sealed partial class OrganizationsController
             completedQualificationAt, cancellationToken);
         return new IntakeView(lead.Id, execution.Id, false);
     }
+
+    private async Task<(RuleEvaluation[] Evaluations, int Score, AssignmentRule? Assignment)> EvaluateRules(
+        Guid organizationId, PublishLeadOpsRequest configuration, LeadInput request, string source, CancellationToken cancellationToken)
+    {
+        var name = request.Name.Trim();
+        var email = Normalize(request.Email);
+        var phone = NormalizePhone(request.Phone);
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["name"] = name, ["email"] = email, ["phone"] = phone, ["emailDomain"] = email.Split('@').Last(),
+            ["company"] = Normalize(request.Company), ["source"] = source, ["region"] = Normalize(request.Region),
+            ["service"] = Normalize(request.Service), ["urgency"] = Normalize(request.Urgency),
+            ["message"] = Normalize(request.Message), ["budget"] = request.Budget?.ToString(CultureInfo.InvariantCulture) ?? ""
+        };
+        var evaluations = configuration.Qualification.OrderBy(rule => rule.Priority)
+            .Select(rule => new RuleEvaluation(rule.Field, rule.Operator, rule.Priority, rule.Points, Matches(rule, fields))).ToArray();
+        var score = evaluations.Where(rule => rule.Matched).Sum(rule => rule.Points);
+        var targetIds = configuration.Assignments.Select(rule => rule.AccountId).Distinct().ToArray();
+        var activeTargets = await Memberships.Where(member => member.OrganizationId == organizationId
+                && member.Status == Active && targetIds.Contains(member.UserId))
+            .Select(member => member.UserId).ToListAsync(cancellationToken);
+        var assignment = configuration.Assignments.OrderBy(rule => rule.Priority).FirstOrDefault(rule =>
+            activeTargets.Contains(rule.AccountId) && (rule.MinimumScore is null || score >= rule.MinimumScore)
+            && (rule.Service is null || fields["service"] == Normalize(rule.Service))
+            && (rule.Region is null || fields["region"] == Normalize(rule.Region)));
+        return (evaluations, score, assignment);
+    }
+
+    [HttpPost("{organizationId:guid}/leadops/workflows/evaluate")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> EvaluateLeadOpsSample(Guid organizationId, WorkflowSample request, CancellationToken ct)
+    {
+        var role = await GetRole(organizationId, ct);
+        if (role is null) return NotFound();
+        if (role is not (Owner or Administrator)) return Forbid();
+        if (request.Source is not ("manual" or "website-form" or "webhook") || !IsValidConfiguration(request.Configuration))
+            return BadRequest("Check the selected source and rule configuration.");
+
+        var (evaluations, score, assignment) = await EvaluateRules(organizationId, request.Configuration, request.Lead, request.Source, ct);
+        return Ok(new
+        {
+            evaluations, score, assigneeId = assignment?.AccountId, assignmentPriority = assignment?.Priority,
+            status = request.Configuration.RequiresApproval ? "AwaitingApproval" :
+                assignment is not null ? "Assigned" : score >= request.Configuration.QualificationThreshold ? "Qualified" : "NeedsReview"
+        });
+    }
+
+    public sealed record WorkflowSample([Required] PublishLeadOpsRequest Configuration, [Required] LeadInput Lead,
+        [Required, StringLength(20)] string Source);
+
+    private sealed record RuleEvaluation(string Field, string Operator, int Priority, int Points, bool Matched);
 
     internal async Task RunQueuedIntake(OutboxMessage message, string? failure, int maxAttempts, DateTimeOffset now,
         CancellationToken ct)
@@ -478,7 +583,8 @@ public sealed partial class OrganizationsController
         var reservation = await db.Set<UsageReservation>().SingleAsync(row => row.OrganizationId == message.OrganizationId
             && row.WorkflowExecutionId == execution.Id && row.IdempotencyKey == reservationKey, ct);
         var period = await entitlements.FindCurrent(message.OrganizationId, now, ct);
-        var eligible = period?.Id == reservation.BillingPeriodId && reservation.Status == "Held" && reservation.ExpiresAt > now;
+        var eligible = period?.Id == reservation.BillingPeriodId && reservation.Status == "Held" && reservation.ExpiresAt > now
+            && await Organizations.AnyAsync(row => row.Id == execution.OrganizationId && row.Status == Active, ct);
         if (eligible && payload.ActorId is Guid actor)
             eligible = await Memberships.AnyAsync(member => member.OrganizationId == message.OrganizationId
                 && member.UserId == actor && member.Status == Active, ct);
@@ -565,10 +671,10 @@ public sealed partial class OrganizationsController
 
     [HttpGet("{organizationId:guid}/leadops/leads")]
     public async Task<ActionResult<List<LeadView>>> ListLeads(Guid organizationId, [FromQuery] string? search,
-        [FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int size = 25, CancellationToken cancellationToken = default)
+        [FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int size = 25, CancellationToken cancellationToken = default, string? source = null, string sort = "newest")
     {
         if (await GetRole(organizationId, cancellationToken) is null) return NotFound();
-        if (page is < 1 or > 2000 || size is < 1 or > 100 || search?.Length > 200 || status?.Length > 40)
+        if (page is < 1 or > 2000 || size is < 1 or > 100 || search?.Length > 200 || status?.Length > 40 || source is not (null or "manual" or "webhook" or "website-form" or "scheduled") || sort is not ("newest" or "oldest" or "score" or "activity"))
             return BadRequest();
 
         var leads = db.Set<Lead>().AsNoTracking().Where(lead => lead.OrganizationId == organizationId);
@@ -577,9 +683,17 @@ public sealed partial class OrganizationsController
                 || (lead.CompanyName != null && lead.CompanyName.Contains(search)));
         if (!string.IsNullOrWhiteSpace(status)) leads = leads.Where(lead => lead.Status == status);
 
-        return await leads.OrderByDescending(lead => lead.CreatedAt).ThenBy(lead => lead.Id).Skip((page - 1) * size).Take(size)
+        if (source is not null) leads = leads.Where(lead => lead.Source == source);
+        var ordered = sort switch
+        {
+            "oldest" => leads.OrderBy(lead => lead.CreatedAt),
+            "score" => leads.OrderByDescending(lead => lead.QualificationScore),
+            "activity" => leads.OrderByDescending(lead => lead.UpdatedAt),
+            _ => leads.OrderByDescending(lead => lead.CreatedAt)
+        };
+        return await ordered.ThenBy(lead => lead.Id).Skip((page - 1) * size).Take(size)
             .Select(lead => new LeadView(lead.Id, lead.FullName, lead.Email, lead.CompanyName, lead.Source,
-                lead.Status, lead.QualificationScore, lead.AssignedToUserId, lead.CreatedAt)).ToListAsync(cancellationToken);
+                lead.Status, lead.QualificationScore, lead.AssignedToUserId, lead.CreatedAt, lead.UpdatedAt)).ToListAsync(cancellationToken);
     }
 
     [HttpGet("{organizationId:guid}/leadops/leads/{leadId:guid}")]
@@ -588,24 +702,96 @@ public sealed partial class OrganizationsController
         if (await GetRole(organizationId, cancellationToken) is null) return NotFound();
         var lead = await db.Set<Lead>().Where(item => item.OrganizationId == organizationId && item.Id == leadId)
             .Select(item => new { item.Id, item.FullName, item.Email, item.Phone, item.CompanyName, item.Source,
-                item.Status, item.QualificationScore, item.AssignedToUserId, item.CreatedAt }).SingleOrDefaultAsync(cancellationToken);
+                item.Status, item.QualificationScore, item.AssignedToUserId, item.CreatedAt, item.UpdatedAt, item.Message }).SingleOrDefaultAsync(cancellationToken);
         if (lead is null) return NotFound();
         var activities = await db.Set<LeadActivity>().Where(item => item.OrganizationId == organizationId && item.LeadId == leadId)
             .OrderByDescending(item => item.CreatedAt).Take(100)
             .Select(item => new { item.ActivityType, item.Description, item.WorkflowExecutionId, item.CreatedAt }).ToListAsync(cancellationToken);
-        return Ok(new { lead, activities });
+        var assignee = await (from member in Memberships
+            join account in db.Set<Account>() on member.UserId equals account.Id
+            where member.OrganizationId == organizationId && member.UserId == lead.AssignedToUserId && member.Status == Active
+            select account.Email).SingleOrDefaultAsync(cancellationToken);
+        return Ok(new { lead, activities, assignee });
     }
 
 
+
+    [HttpPost("{organizationId:guid}/leadops/leads/{leadId:guid}/notes")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> AddLeadNote(Guid organizationId, Guid leadId, LeadNote request, CancellationToken ct)
+    {
+        var text = request.Text.Trim();
+        if (text.Length == 0) return BadRequest();
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await usage.LockOrganization(organizationId, ct);
+        var role = await GetRole(organizationId, ct);
+        if (role is null) return NotFound();
+        var lead = await db.Set<Lead>().SingleOrDefaultAsync(row => row.OrganizationId == organizationId && row.Id == leadId, ct);
+        if (lead is null) return NotFound();
+        if (role is not (Owner or Administrator) && lead.AssignedToUserId != UserId) return Forbid();
+
+        lead.UpdatedAt = DateTimeOffset.UtcNow;
+        db.Add(new LeadActivity { OrganizationId = organizationId, LeadId = lead.Id, ActivityType = "NoteAdded", Description = text });
+        RecordAudit(organizationId, lead.Id, "LeadOpsNoteAdded", nameof(Lead));
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return NoContent();
+    }
+
+    [HttpPut("{organizationId:guid}/leadops/leads/{leadId:guid}/assignment")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ChangeLeadAssignment(Guid organizationId, Guid leadId, LeadAssignment request, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await usage.LockOrganization(organizationId, ct);
+        var role = await GetRole(organizationId, ct);
+        if (role is null) return NotFound();
+        if (role is not (Owner or Administrator)) return Forbid();
+        var lead = await db.Set<Lead>().SingleOrDefaultAsync(row => row.OrganizationId == organizationId && row.Id == leadId, ct);
+        if (lead is null) return NotFound();
+        if (lead.Status is not ("Qualified" or "Assigned" or "NeedsReview")) return Conflict("Resolve the existing decision before reassigning this lead.");
+        if (request.AccountId is Guid accountId && !await Memberships.AnyAsync(row => row.OrganizationId == organizationId
+            && row.UserId == accountId && row.Status == Active, ct)) return BadRequest("Select an active team member.");
+        if (lead.AssignedToUserId == request.AccountId) return NoContent();
+
+        lead.AssignedToUserId = request.AccountId;
+        lead.Status = request.AccountId is null ? "NeedsReview" : "Assigned";
+        lead.UpdatedAt = DateTimeOffset.UtcNow;
+        db.Add(new LeadActivity
+        {
+            OrganizationId = organizationId, LeadId = lead.Id, ActivityType = "AssignmentChanged",
+            Description = request.AccountId is null ? "Assignment cleared by an authorized operator." : "Assignment changed by an authorized operator."
+        });
+        RecordAudit(organizationId, lead.Id, "LeadOpsAssignmentChanged", nameof(Lead));
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return NoContent();
+    }
+
+    public sealed record LeadNote([Required, StringLength(500)] string Text);
+    public sealed record LeadAssignment(Guid? AccountId);
+
     [HttpGet("{organizationId:guid}/leadops/executions")]
-    public async Task<IActionResult> ListLeadOpsExecutions(Guid organizationId, CancellationToken cancellationToken)
+    public async Task<IActionResult> ListLeadOpsExecutions(Guid organizationId, CancellationToken cancellationToken, string? status = null, string? source = null, Guid? workflowId = null, Guid? leadId = null, int days = 0)
     {
         if (await GetRole(organizationId, cancellationToken) is null) return NotFound();
 
-        return Ok(await LeadOpsExecutions(organizationId).OrderByDescending(execution => execution.CreatedAt)
+        if (status?.Length > 48 || source is not (null or "manual" or "webhook" or "website-form" or "scheduled")
+            || days is not (0 or 7 or 30 or 90)) return BadRequest();
+        var since = DateTimeOffset.UtcNow.AddDays(-days);
+        var query = LeadOpsExecutions(organizationId);
+        if (status is not null) query = query.Where(row => row.Status == status);
+        if (source is not null) query = query.Where(row => row.TriggerType == source);
+        if (workflowId.HasValue) query = query.Where(row => row.WorkflowId == workflowId);
+        if (days > 0) query = query.Where(row => row.CreatedAt >= since);
+        if (leadId.HasValue) query = query.Where(row => db.Set<LeadActivity>().Any(activity =>
+            activity.OrganizationId == organizationId && activity.LeadId == leadId && activity.WorkflowExecutionId == row.Id));
+
+        return Ok(await query.OrderByDescending(execution => execution.CreatedAt)
             .ThenBy(execution => execution.Id).Take(100)
             .Select(execution => new { execution.Id, execution.WorkflowId, execution.WorkflowVersionId,
-                execution.TriggerType, execution.Status, execution.CorrelationId, execution.CreatedAt })
+                execution.TriggerType, execution.Status, execution.CorrelationId, execution.CreatedAt,
+                WorkflowName = db.Set<Workflow>().Where(row => row.OrganizationId == organizationId && row.Id == execution.WorkflowId).Select(row => row.Name).Single() })
             .ToListAsync(cancellationToken));
     }
 
@@ -726,7 +912,7 @@ public sealed partial class OrganizationsController
 
     public sealed record WorkflowView(Guid Id, string Name, string Status);
     public sealed record LeadView(Guid Id, string FullName, string? Email, string? CompanyName, string Source, string Status,
-        int? QualificationScore, Guid? AssignedToUserId, DateTimeOffset CreatedAt);
+        int? QualificationScore, Guid? AssignedToUserId, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
     public sealed record IntakeView(Guid LeadId, Guid? ExecutionId, bool Duplicate);
     private sealed record IntakeReceipt(string Fingerprint, Guid LeadId);
 }

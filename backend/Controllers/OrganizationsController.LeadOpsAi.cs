@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Virixa.Api.Models.Automation;
 using Virixa.Api.Usage;
@@ -49,7 +49,8 @@ public sealed partial class OrganizationsController
                 if (result.Json.Length > MaxAiOutputUnits) continue;
                 var parsed = JsonSerializer.Deserialize<LeadOpsAiAnalysis>(result.Json);
                 if (parsed?.Category is not ("Quote" or "Demo" or "General")
-                    || string.IsNullOrWhiteSpace(parsed.Summary) || parsed.Summary.Length > 96) continue;
+                    || string.IsNullOrWhiteSpace(parsed.Summary) || parsed.Summary.Length > 96
+                    || parsed.RequestedService is not (null or "Consulting" or "Implementation")) continue;
                 analysis = parsed;
                 break;
             }

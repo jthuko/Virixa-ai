@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { LeadOpsWorkspace, OrganizationProfile, type LeadOpsView } from "./leadops-workspace";
 import { OrganizationUsage } from "./organization-usage";
 import { OrganizationMembers } from "./organization-members";
@@ -38,12 +39,13 @@ export function OrganizationWorkspace({ showMembers, showUsage, leadOpsView }: {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const name = String(new FormData(form).get("name")).trim();
+    const fields = new FormData(form);
+    const name = String(fields.get("name")).trim();
     if (!name) return;
     setCreating(true);
     setCreateFailed(false);
     try {
-      const response = await authenticatedMutation("/api/organizations", { name });
+      const response = await authenticatedMutation("/api/organizations", { name, industry: String(fields.get("industry") ?? "") || null, timeZone: String(fields.get("timeZone") ?? "") || null });
       if (!response.ok) throw new Error();
       const organization: Organization = await response.json();
       setOrganizations(list => [...(list ?? []), organization]);
@@ -71,11 +73,22 @@ export function OrganizationWorkspace({ showMembers, showUsage, leadOpsView }: {
           </select>
         </label>
       )}
+      {!activeOrganization && leadOpsView !== "onboarding" && <p className="mb-4">
+        <Link to="/onboarding" className="font-semibold text-sky-700 underline">Set up your LeadOps workspace</Link>
+      </p>}
       <form onSubmit={create} className="mb-6 flex flex-wrap items-end gap-3">
         <label className="text-sm font-medium">New organization name
           <input name="name" required maxLength={200}
             className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2" />
         </label>
+        {(!activeOrganization || leadOpsView === "onboarding") && <div className="flex flex-wrap gap-3">
+          <label className="text-sm font-medium">Industry (optional)
+            <input name="industry" maxLength={200} className="virixa-input mt-1 block" />
+          </label>
+          <label className="text-sm font-medium">Time zone
+            <input name="timeZone" maxLength={100} defaultValue={Intl.DateTimeFormat().resolvedOptions().timeZone} className="virixa-input mt-1 block" />
+          </label>
+        </div>}
         <button type="submit" disabled={creating} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
           {creating ? "Creating…" : "Create organization"}
         </button>

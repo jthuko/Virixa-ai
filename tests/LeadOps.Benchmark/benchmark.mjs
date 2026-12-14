@@ -1,4 +1,5 @@
-﻿import { randomUUID } from "node:crypto";
+import { retryLeadAdmission } from "../../frontend/lib/lead-admission.ts";
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const input = [];
@@ -43,10 +44,11 @@ async function login({ email, password }, index) {
   const token = (await get("/api/auth/csrf")).token;
   return {
     root, account, get, request,
-    async submit(body, key) {
-      const response = await request(root + "/leadops/workflows/" + workflow.id + "/leads", "POST", body, {
+    async submit(body, key, retry = false) {
+      const send = () => request(root + "/leadops/workflows/" + workflow.id + "/leads", "POST", body, {
         "X-CSRF-Token": token, "Idempotency-Key": key, Prefer: "respond-async",
       });
+      const response = retry ? await retryLeadAdmission(send, () => {}) : await send();
       return { status: response.status, details: response.ok ? await response.json() : null };
     },
   };
@@ -82,8 +84,17 @@ for (const size of [10, 50, 100]) {
     return { ...attempt, tenantIndex, key, body };
   }));
   const acceptanceMs = performance.now() - started;
-  const accepted = admissions.filter(item => item.status === 202);
-  const rejected = admissions.filter(item => item.status !== 202);
+  const capacityRejections = admissions.filter(item => item.status === 503);
+  const recovered = new Map();
+  for (let index = 0; index < capacityRejections.length; index += 8) {
+    await Promise.all(capacityRejections.slice(index, index + 8).map(async item => {
+      const response = await tenants[item.tenantIndex].submit(item.body, item.key, true);
+      recovered.set(item.key, { ...item, ...response });
+    }));
+  }
+  const finalAdmissions = admissions.map(item => recovered.get(item.key) ?? item);
+  const accepted = finalAdmissions.filter(item => (item.status === 202 || item.status === 200) && item.details?.executionId);
+  const rejected = finalAdmissions.filter(item => !accepted.includes(item));
   const results = new Map();
   const pending = new Map(accepted.map(item => [item.details.executionId, item]));
   const waitStages = ["Queued", "Running", "RetryScheduled"];
@@ -116,6 +127,8 @@ for (const size of [10, 50, 100]) {
   const workflowCharges = after.reduce((sum, usage, index) => sum + usage.workflowsConsumed - before[index].workflowsConsumed, 0);
   const row = {
     concurrent: size, accepted: accepted.length, rejected: rejected.length,
+    initiallyRejected: admissions.filter(item => item.status !== 202).length, retried: capacityRejections.length,
+    recovered: accepted.filter(item => recovered.has(item.key)).length,
     rejectionCodes: [...new Set(rejected.map(item => item.status))],
     uniqueLeads: leads.flat().length, succeeded: succeeded.length, failed: states.length - succeeded.length,
     duplicateSubmissionsPrevented: replay.reduce((sum, value) => sum + value, 0),
@@ -135,7 +148,7 @@ for (const size of [10, 50, 100]) {
   };
   stages.push(row);
   console.log(JSON.stringify(row));
-  if (row.duplicateExecutions || row.duplicateCharges || row.failed || row.assignmentCorrect !== row.uniqueLeads)
+  if (admissions.some(item => item.status === 500) || row.rejectionCodes.some(code => code === 500) || row.duplicateExecutions || row.duplicateCharges || row.failed || row.assignmentCorrect !== row.uniqueLeads)
     throw new Error("Benchmark correctness assertions failed");
 }
 console.log("Benchmarked " + stages.reduce((sum, stage) => sum + stage.uniqueLeads, 0) + " unique leads across two isolated tenants.");

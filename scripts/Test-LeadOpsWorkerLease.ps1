@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param()
 . (Join-Path $PSScriptRoot 'LeadOpsTestEnvironment.Common.ps1')
 Set-UatConfiguration
@@ -62,8 +62,8 @@ try {
     $email = "lease-$([guid]::NewGuid().ToString('N'))@summit.example.test"
     $receipt = & (Join-Path $PSScriptRoot 'Submit-TestLead.ps1') -Name 'Abandoned lease fixture' -Email $email -Async
     $execution = [guid]$receipt.executionId
-    $jobs += Hold-UatOrganization 8
-    $first = Start-LeaseApi $testOrigins[1] $true 4
+    $jobs += Hold-UatOrganization 16
+    $first = Start-LeaseApi $testOrigins[1] $true 24
     $processes += $first
     $key = 'leadops-intake:' + $execution.ToString('N')
     $firstOwner = Wait-LeaseFixture {
@@ -75,10 +75,34 @@ try {
     $second = Start-LeaseApi $testOrigins[2] $true
     $third = Start-LeaseApi $testOrigins[3] $true
     $processes += @($second,$third)
-    Wait-LeaseFixture { (Read-LeaseSql "SELECT Status FROM dbo.WorkflowExecutions WHERE OrganizationId='$org' AND Id='$execution';") -eq 'Succeeded' } 'Expired lease recovery' 30 | Out-Null
+    Wait-LeaseFixture { (Read-LeaseSql "SELECT Status FROM dbo.WorkflowExecutions WHERE OrganizationId='$org' AND Id='$execution';") -eq 'Succeeded' } 'Expired lease recovery' 55 | Out-Null
     $checks = Read-LeaseSql "SELECT CONCAT((SELECT COUNT(*) FROM dbo.Leads WHERE OrganizationId='$org' AND Email='$email'),':',(SELECT SUM(ConsumedWorkflowUnits) FROM dbo.UsageReservations WHERE OrganizationId='$org' AND WorkflowExecutionId='$execution'),':',(SELECT Attempts FROM dbo.OutboxMessages WHERE OrganizationId='$org' AND OperationKey='$key' AND LeaseOwnerId IS NULL AND DispatchedAt IS NOT NULL));"
     if ($checks -ne '1:1:1' -or -not $firstOwner) { throw "Recovered lease produced unexpected side effects: $checks" }
     Write-Host 'Two competing workers recovered an interrupted SQL lease with one lead, one completion attempt and one workflow charge.'
+    & (Join-Path $PSScriptRoot 'Test-LeadOpsSchedules.ps1')
+    Write-Host 'The scheduled occurrence was verified while two scheduler instances were running.'
+
+    foreach ($agent in @($second,$third)) {
+        if (-not $agent.HasExited) { Stop-Process -Id $agent.Id; $agent.WaitForExit() }
+    }
+    $timeoutLead = & (Join-Path $PSScriptRoot 'Submit-TestLead.ps1') -Name 'Approval timeout fixture' -Email "timeout-$([guid]::NewGuid().ToString('N'))@summit.example.test" -Workflow 'UAT / Human approval'
+    $session = New-UatSession
+    $root = "$apiUrl/api/organizations/$org/leadops"
+    $entry = Invoke-RestMethod -Uri "$root/executions/$($timeoutLead.executionId)" -WebSession $session -TimeoutSec 10
+    $decision = @{
+        Uri = "$root/approvals/$($entry.approvals[0].id)/decision"; Method = 'Post'; WebSession = $session; TimeoutSec = 10
+        Headers = @{ 'X-CSRF-Token' = (Invoke-RestMethod -Uri "$apiUrl/api/auth/csrf" -WebSession $session).token }
+        ContentType = 'application/json'; Body = '{"decision":"Approved","reason":"Synthetic SQL timeout"}'
+    }
+    Invoke-RestMethod @decision | Out-Null
+    Invoke-RestMethod @decision | Out-Null
+    $jobs += Hold-UatOrganization 6
+    $timed = Start-LeaseApi $testOrigins[1] $true 1
+    $processes += $timed
+    Wait-LeaseFixture { (Read-LeaseSql "SELECT Status FROM dbo.WorkflowExecutions WHERE OrganizationId='$org' AND Id='$($timeoutLead.executionId)';") -eq 'Succeeded' } 'Approval timeout recovery' 30 | Out-Null
+    $observed = Read-LeaseSql "SELECT CONCAT((SELECT COUNT(*) FROM dbo.OutboxMessages WHERE OrganizationId='$org' AND CorrelationId='$($entry.execution.correlationId)' AND MessageType='LeadOpsFinalizeApproval'),':',(SELECT COUNT(*) FROM dbo.AuditLogs WHERE OrganizationId='$org' AND EntityId='$($timeoutLead.executionId)' AND Action='LeadOpsFinalizationRetryScheduled' AND JSON_VALUE(MetadataJson,'$.reason')='ExecutionTimeout'));"
+    if ($observed -ne '1:1') { throw "Approval timeout or duplicate work result: $observed." }
+    Write-Host 'A real SQL lock exhaustion triggered the configured worker timeout. One approval outbox item retried and succeeded.'
 } finally {
     foreach ($job in $jobs) {
         Wait-Job -Job $job -Timeout 10 | Out-Null
@@ -91,4 +115,3 @@ try {
     Remove-Item Env:LeadOps__WorkerEnabled,Env:LeadOps__WorkerTimeoutSeconds,Env:LeadOps__WorkerLeaseSeconds,Env:LeadOps__WorkerConcurrency,Env:LeadOps__GlobalWorkerConcurrency,Env:LeadOps__OrganizationWorkerConcurrency -ErrorAction SilentlyContinue
     & (Join-Path $PSScriptRoot 'Start-LeadOpsTestEnvironment.ps1')
 }
-

@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -116,7 +116,7 @@ internal sealed class LeadOpsOrchestration(IServiceScopeFactory scopes, IConfigu
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         await scope.ServiceProvider.GetRequiredService<UsageAccounting>().LockOrganization(candidate.OrganizationId, ct);
         var row = await db.Set<OutboxMessage>().SingleAsync(item => item.OrganizationId == candidate.OrganizationId && item.Id == candidate.Id, ct);
         var now = DateTimeOffset.UtcNow;
@@ -129,8 +129,25 @@ internal sealed class LeadOpsOrchestration(IServiceScopeFactory scopes, IConfigu
             MarkDone(row, execution, "OrchestrationUncertain", "CallbackOrDispatchTimeout", now);
         else if (execution.Status == "OrchestrationQueued")
         {
+            await LeadOpsApprovalWork.LockClaims(db, ct);
+            var activeLeases = LeadOpsApprovalWork.ActiveLeases(db, now);
+            if (await activeLeases.CountAsync(ct) >= LeadOpsApprovalWork.GlobalConcurrency(settings)
+                || await activeLeases.CountAsync(item => item.OrganizationId == row.OrganizationId, ct)
+                    >= LeadOpsApprovalWork.OrganizationConcurrency(settings))
+                return null;
             var current = await scope.ServiceProvider.GetRequiredService<PaidEntitlements>().FindCurrent(row.OrganizationId, now, ct);
-            if (current is null) MarkDone(row, execution, "Failed", "OrchestrationEntitlementExpired", now);
+            var authorized = await (from approval in db.Set<ApprovalRequest>()
+                join member in db.Set<OrganizationMember>() on new { approval.OrganizationId, ActorId = approval.ResolvedByUserId }
+                    equals new { member.OrganizationId, ActorId = (Guid?)member.UserId }
+                where approval.OrganizationId == row.OrganizationId && approval.WorkflowExecutionId == execution.Id
+                    && approval.Status == "Approved" && member.Status == "Active"
+                    && (member.Role == "Owner" || member.Role == "Administrator" || approval.AssignedToUserId == member.UserId)
+                select approval.Id).AnyAsync(ct);
+            var active = await db.Set<Organization>().AnyAsync(item => item.Id == row.OrganizationId && item.Status == "Active", ct)
+                && await db.Set<Workflow>().AnyAsync(item => item.Id == execution.WorkflowId
+                    && item.OrganizationId == row.OrganizationId && item.Status == "Active", ct);
+            if (current is null || !authorized || !active)
+                MarkDone(row, execution, "Failed", "OrchestrationEligibilityChanged", now);
             else
             {
                 row.Attempts++;
@@ -152,7 +169,7 @@ internal sealed class LeadOpsOrchestration(IServiceScopeFactory scopes, IConfigu
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         await scope.ServiceProvider.GetRequiredService<UsageAccounting>().LockOrganization(candidate.OrganizationId, ct);
         var now = DateTimeOffset.UtcNow;
         var row = await db.Set<OutboxMessage>().SingleAsync(item => item.OrganizationId == candidate.OrganizationId && item.Id == candidate.Id, ct);
@@ -166,7 +183,8 @@ internal sealed class LeadOpsOrchestration(IServiceScopeFactory scopes, IConfigu
         else if (outcome == DispatchOutcome.Busy && row.Attempts < 3)
         {
             execution.Status = "OrchestrationQueued";
-            row.AvailableAt = now.AddSeconds(2 << (row.Attempts - 1));
+            var backoff = Math.Clamp(settings.GetValue("LeadOps:PrivateOrchestration:RetryBaseSeconds", 2), 1, 30);
+            row.AvailableAt = now.AddSeconds(backoff << (row.Attempts - 1));
         }
         else if (outcome == DispatchOutcome.Uncertain)
             MarkDone(row, execution, "OrchestrationUncertain", "DispatchOutcomeUnknown", now);

@@ -52,6 +52,11 @@ internal static class LeadOpsTestEnvironment
         {
             if (command == "check") return;
             var users = scope.ServiceProvider.GetRequiredService<UserManager<Account>>();
+            if (command == "verify-rotation")
+            {
+                await VerifyRotation(scope.ServiceProvider, db, users, ct);
+                return;
+            }
             await CheckOwnership(db, users, ct);
             if (command == "benchmark")
             {
@@ -82,11 +87,7 @@ internal static class LeadOpsTestEnvironment
                     if (command == "rotate")
                     {
                         if (account is null) throw new InvalidOperationException("Initialize the fixture before rotating credentials.");
-                        if (!await users.CheckPasswordAsync(account, passwords[name]))
-                        {
-                            Require(await users.RemovePasswordAsync(account));
-                            Require(await users.AddPasswordAsync(account, passwords[name]));
-                        }
+                        await RotateFixturePassword(users, account, passwords[name]);
                     }
                     else if (account is null)
                     {
@@ -110,6 +111,49 @@ internal static class LeadOpsTestEnvironment
             await db.Database.CloseConnectionAsync();
         }
     }
+
+    private static async Task VerifyRotation(IServiceProvider services, AppDbContext db, UserManager<Account> users, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var signIn = services.GetRequiredService<SignInManager<Account>>();
+        var email = $"rotation-{Guid.NewGuid():N}@virixa.test";
+        var account = new Account { Id = Guid.NewGuid(), Email = email, UserName = email };
+        var original = "Vx!9" + Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var replacement = "Vx!9" + Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        Require(await users.CreateAsync(account, original));
+
+        var organization = new Organization { Id = Guid.NewGuid(), Name = "Disposable rotation test", TimeZone = "UTC", Status = "Active" };
+        db.Add(organization);
+        db.Add(new OrganizationMember
+        {
+            Id = Guid.NewGuid(), OrganizationId = organization.Id, UserId = account.Id, Role = "Member", Status = "Active"
+        });
+        await db.SaveChangesAsync(ct);
+        var originalSession = await signIn.CreateUserPrincipalAsync(account);
+        if (await signIn.ValidateSecurityStampAsync(originalSession) is null)
+            throw new InvalidOperationException("Original security stamp was rejected.");
+
+        await RotateFixturePassword(users, account, replacement);
+        if (await users.CheckPasswordAsync(account, original) || !await users.CheckPasswordAsync(account, replacement))
+            throw new InvalidOperationException("Password rotation did not replace the old credential.");
+        if (await signIn.ValidateSecurityStampAsync(originalSession) is not null
+            || await signIn.ValidateSecurityStampAsync(await signIn.CreateUserPrincipalAsync(account)) is null)
+            throw new InvalidOperationException("Password rotation did not change the active security stamp.");
+        if (!await db.Set<OrganizationMember>().AnyAsync(row => row.OrganizationId == organization.Id
+                && row.UserId == account.Id && row.Role == "Member" && row.Status == "Active", ct))
+            throw new InvalidOperationException("Password rotation changed membership.");
+
+        await transaction.RollbackAsync(ct);
+        Console.WriteLine("Disposable rotation passed password checks, session stamp validation, membership preservation, and rollback.");
+    }
+
+    private static async Task RotateFixturePassword(UserManager<Account> users, Account account, string newPassword)
+    {
+        if (await users.CheckPasswordAsync(account, newPassword)) return;
+        Require(await users.RemovePasswordAsync(account));
+        Require(await users.AddPasswordAsync(account, newPassword));
+    }
+
 
     private static async Task CheckOwnership(AppDbContext db, UserManager<Account> users, CancellationToken ct)
     {
@@ -211,8 +255,10 @@ internal static class LeadOpsTestEnvironment
         async Task<Guid> Publish(int tenant, int actor, string name, bool approval = false, bool useAi = false, bool orchestration = false)
         {
             var organizationId = FixtureId(tenant);
-            var existing = await db.Set<Workflow>().Where(row => row.OrganizationId == organizationId && row.Name == name)
-                .Select(row => (Guid?)row.Id).SingleOrDefaultAsync(ct);
+            var originals = await db.Set<WorkflowVersion>().Where(row => row.OrganizationId == organizationId && row.VersionNumber == 1)
+                .Select(row => new { row.WorkflowId, row.ConfigurationJson }).ToListAsync(ct);
+            var existing = originals.Where(row => JsonSerializer.Deserialize<OrganizationsController.PublishLeadOpsRequest>(row.ConfigurationJson)?.Name == name)
+                .Select(row => (Guid?)row.WorkflowId).SingleOrDefault();
             if (existing.HasValue)
             {
                 var versions = await db.Set<WorkflowVersion>().Where(row => row.OrganizationId == organizationId && row.WorkflowId == existing)
@@ -249,6 +295,28 @@ internal static class LeadOpsTestEnvironment
         var approval = await Publish(1, 101, "UAT / Human approval", approval: true);
         for (var index = 1; index <= 50; index++)
             await Seed(1, 101, index <= 45 ? qualification : approval, index, approval: index > 45);
+
+        var approvalJson = await db.Set<WorkflowVersion>().Where(row => row.OrganizationId == FixtureId(1) && row.WorkflowId == approval)
+            .OrderByDescending(row => row.VersionNumber).Select(row => row.ConfigurationJson).FirstAsync(ct);
+        if (JsonSerializer.Deserialize<OrganizationsController.PublishLeadOpsRequest>(approvalJson)?.RequiresApproval == true)
+        {
+            var summit = FixtureId(1);
+            var cutoff = DateTimeOffset.UtcNow.AddHours(-24);
+            var actionable = await (from request in db.Set<ApprovalRequest>()
+                join execution in db.Set<WorkflowExecution>() on new { request.OrganizationId, ExecutionId = request.WorkflowExecutionId }
+                    equals new { execution.OrganizationId, ExecutionId = execution.Id }
+                where request.OrganizationId == summit && execution.WorkflowId == approval
+                    && request.Status == "Pending" && request.RequestedAt > cutoff
+                select request.Id).CountAsync(ct);
+            if (actionable < 5)
+            {
+                var usedSamples = await db.Set<Lead>().CountAsync(row => row.OrganizationId == summit && row.Email != null
+                    && row.Email.StartsWith("approval-") && row.Email.EndsWith("@summit.example.test"), ct);
+                for (var index = 0; index < 5 - actionable; index++)
+                    await Seed(1, 101, approval, 46 + usedSamples + index, approval: true);
+                Console.WriteLine($"Added {5 - actionable} fresh sample inquiries for human approval.");
+            }
+        }
 
         var exhausted = await Publish(4, 107, "UAT / Exhaust workflow allowance");
         await Seed(4, 107, exhausted, 1);

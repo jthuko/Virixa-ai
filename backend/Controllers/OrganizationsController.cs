@@ -23,6 +23,7 @@ public sealed partial class OrganizationsController : ControllerBase
     private readonly PaidEntitlements entitlements;
     private readonly IConfiguration settings;
     private readonly ILeadOpsAiSimulator? ai;
+    private readonly LeadOpsAdmissionThrottle admission;
 
     public OrganizationsController(AppDbContext db, UserManager<Account> users, PaidEntitlements entitlements, UsageAccounting usage, IConfiguration settings, IServiceProvider services)
     {
@@ -32,6 +33,7 @@ public sealed partial class OrganizationsController : ControllerBase
         this.entitlements = entitlements;
         this.settings = settings;
         ai = services.GetService<ILeadOpsAiSimulator>();
+        admission = services.GetRequiredService<LeadOpsAdmissionThrottle>();
     }
 
     private const string Active = "Active";
@@ -72,7 +74,17 @@ public sealed partial class OrganizationsController : ControllerBase
         var name = request.Name.Trim();
         if (name.Length == 0) return BadRequest();
 
-        var organization = new Organization { Id = Guid.NewGuid(), Name = name, TimeZone = "UTC", Status = Active };
+        string timeZone;
+        try { timeZone = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZone ?? "UTC").Id; }
+        catch (Exception error) when (error is TimeZoneNotFoundException or InvalidTimeZoneException)
+        {
+            return BadRequest("Provide a supported time zone.");
+        }
+
+        var organization = new Organization
+        {
+            Id = Guid.NewGuid(), Name = name, TimeZone = timeZone, Industry = request.Industry?.Trim(), Status = Active
+        };
         Organizations.Add(organization);
         Memberships.Add(new OrganizationMember
         {
@@ -107,7 +119,7 @@ public sealed partial class OrganizationsController : ControllerBase
             .SumAsync(grant => grant.Available, cancellationToken);
         return new UsageView(true, paidPeriod.StartsAt, paidPeriod.EndsAt, paidPeriod.MonthlyWorkflowExecutions,
             counter?.Consumed ?? 0, counter?.Reserved ?? 0, paidPeriod.MonthlyAiCredits,
-            Math.Min(remainingCredits, availableCredits));
+            Math.Min(remainingCredits, availableCredits), paidPeriod.IsValidationFixture);
     }
 
     [HttpGet("{organizationId:guid}/members")]
@@ -200,12 +212,12 @@ public sealed partial class OrganizationsController : ControllerBase
             Action = action, EntityType = type, CorrelationId = Guid.NewGuid()
         });
 
-    public sealed record CreateOrganization([Required, StringLength(200)] string Name);
+    public sealed record CreateOrganization([Required, StringLength(200)] string Name, [StringLength(100)] string? TimeZone = null, [StringLength(200)] string? Industry = null);
     public sealed record MemberRole([Required] string Role);
     public sealed record OrganizationView(Guid Id, string Name, string Role);
     public sealed record MemberEmailRole([Required, EmailAddress, StringLength(256)] string Email, [Required] string Role);
     public sealed record MemberView(Guid AccountId, string Role, string? Email);
     public sealed record UsageView(bool HasPaidEntitlement, DateTimeOffset? PeriodStart, DateTimeOffset? PeriodEnd,
         int WorkflowAllowance, decimal WorkflowsConsumed, decimal WorkflowsReserved, decimal AiCreditAllowance,
-        decimal AiCreditsAvailable);
+        decimal AiCreditsAvailable, bool IsSimulation = false);
 }

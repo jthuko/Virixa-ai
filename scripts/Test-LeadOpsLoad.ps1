@@ -1,7 +1,8 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param()
 . (Join-Path $PSScriptRoot 'LeadOpsTestEnvironment.Common.ps1')
 $script:UatAssembly = Join-Path $script:UatState 'cli\Virixa.Api.dll'
+if (-not (Test-Path -LiteralPath $script:UatAssembly)) { Build-UatApi }
 Invoke-UatCommand 'benchmark'
 $credentials = @(Import-Clixml -LiteralPath $script:UatCredentials)
 $actors = foreach ($email in @('owner@virixa.test','external@virixa.test')) {
@@ -17,4 +18,3 @@ $cpuBefore = $process.CPU
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic benchmark failed.' }
 $process.Refresh()
 Write-Host ("API CPU seconds during run: {0:N2}. API peak working set since startup: {1:N1} MiB." -f ($process.CPU - $cpuBefore), ($process.PeakWorkingSet64 / 1MB))
-

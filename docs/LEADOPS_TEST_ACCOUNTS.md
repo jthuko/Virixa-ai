@@ -1,4 +1,4 @@
-﻿# Local LeadOps test accounts
+# Local LeadOps test accounts
 
 | Organization | Account | Organization role |
 | --- | --- | --- |
@@ -24,3 +24,6 @@ Set-Clipboard -Value ''
 
 Rotate explicitly with `./scripts/Initialize-LeadOpsTestEnvironment.ps1 -RotatePasswords`. An interrupted rotation can be resumed using the same command and the protected pending file. Initialization does not rotate existing passwords.
 
+## Phase 7 rotation verification
+
+The development provisioning utility includes a disposable Identity rotation check that rolls back its account and membership. It verifies rejection of the old password and security stamp, successful validation of the replacement and preservation of membership. Existing UAT credentials are retained during this check. The live cookie validator uses the configured security-stamp revalidation interval.

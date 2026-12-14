@@ -32,6 +32,39 @@ public sealed partial class OrganizationsController
     public Task<IActionResult> UpdateSchedule(Guid organizationId, Guid scheduleId, ScheduleRequest request, CancellationToken ct) =>
         SaveSchedule(organizationId, scheduleId, request, ct);
 
+    [HttpPut("{organizationId:guid}/leadops/schedules/{scheduleId:guid}/activation")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SetScheduleActivation(Guid organizationId, Guid scheduleId, WorkflowActivation request, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await usage.LockOrganization(organizationId, ct);
+        var role = await GetRole(organizationId, ct);
+        if (role is null) return NotFound();
+        if (role is not (Owner or Administrator)) return Forbid();
+        var trigger = await db.Set<WorkflowTrigger>().SingleOrDefaultAsync(row => row.OrganizationId == organizationId
+            && row.Id == scheduleId && row.TriggerType == DailyTrigger, ct);
+        if (trigger is null) return NotFound();
+        if (trigger.IsActive == request.Active) return NoContent();
+        if (request.Active)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (await entitlements.FindCurrent(organizationId, now, ct) is null)
+                return StatusCode(StatusCodes.Status402PaymentRequired);
+            if (!await db.Set<Workflow>().AnyAsync(row => row.OrganizationId == organizationId
+                && row.Id == trigger.WorkflowId && row.Status == Active, ct)) return Conflict("Resume the workflow first.");
+            var config = ReadSchedule(trigger);
+            trigger.ConfigurationJson = JsonSerializer.Serialize(config with
+            {
+                NextRunAt = NextOccurrence(TimeZoneInfo.FindSystemTimeZoneById(config.Zone), config.LocalTime, now, config.StartDate)
+            });
+        }
+        trigger.IsActive = request.Active;
+        RecordAudit(organizationId, trigger.Id, request.Active ? "LeadOpsScheduleResumed" : "LeadOpsSchedulePaused", nameof(WorkflowTrigger));
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return NoContent();
+    }
+
     [HttpGet("{organizationId:guid}/leadops/schedules/{scheduleId:guid}/history")]
     public async Task<IActionResult> ScheduleHistory(Guid organizationId, Guid scheduleId, CancellationToken ct)
     {
@@ -51,7 +84,7 @@ public sealed partial class OrganizationsController
 
     private async Task<IActionResult> SaveSchedule(Guid organizationId, Guid? scheduleId, ScheduleRequest request, CancellationToken ct)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         await usage.LockOrganization(organizationId, ct);
         var role = await GetRole(organizationId, ct);
         if (role is null) return NotFound();
@@ -93,7 +126,7 @@ public sealed partial class OrganizationsController
         trigger.WorkflowId = request.WorkflowId;
         trigger.IsActive = request.Active;
         trigger.ConfigurationJson = JsonSerializer.Serialize(new ScheduleConfig(name, zone.Id, time, request.MissedPolicy,
-            request.OverlapPolicy, request.Lead, UserId, NextOccurrence(zone, time, now)));
+            request.OverlapPolicy, request.Lead, UserId, NextOccurrence(zone, time, now, request.StartDate), request.StartDate));
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return Ok(ScheduleView(trigger, canManage: true));
@@ -101,7 +134,7 @@ public sealed partial class OrganizationsController
 
     internal async Task AdmitScheduledOccurrence(Guid organizationId, Guid scheduleId, CancellationToken ct)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         await usage.LockOrganization(organizationId, ct);
         var trigger = await db.Set<WorkflowTrigger>().SingleOrDefaultAsync(row => row.OrganizationId == organizationId
             && row.Id == scheduleId && row.TriggerType == DailyTrigger && row.IsActive, ct);
@@ -132,7 +165,8 @@ public sealed partial class OrganizationsController
                     select published).FirstOrDefaultAsync(ct);
                 var canSchedule = await Memberships.AnyAsync(row => row.OrganizationId == organizationId
                     && row.UserId == schedule.ActorId && row.Status == Active && (row.Role == Owner || row.Role == Administrator), ct);
-                if (period is null || version is null || !canSchedule) outcome = "Ineligible";
+                var activeOrganization = await Organizations.AnyAsync(row => row.Id == organizationId && row.Status == Active, ct);
+                if (period is null || version is null || !canSchedule || !activeOrganization) outcome = "Ineligible";
                 else if (!await CanQueueIntake(organizationId, ct)) outcome = "QueueCapacity";
                 else if (!await db.Set<WorkflowExecution>().AnyAsync(row => row.OrganizationId == organizationId
                     && row.IdempotencyKey == operationKey, ct))
@@ -169,9 +203,10 @@ public sealed partial class OrganizationsController
         await transaction.CommitAsync(ct);
     }
 
-    internal static DateTimeOffset NextOccurrence(TimeZoneInfo zone, TimeOnly time, DateTimeOffset after)
+    internal static DateTimeOffset NextOccurrence(TimeZoneInfo zone, TimeOnly time, DateTimeOffset after, DateOnly? startDate = null)
     {
         var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(after, zone).DateTime);
+        if (startDate is DateOnly first && first > date) date = first;
         for (var offset = 0; offset <= 2; offset++)
         {
             var local = date.AddDays(offset).ToDateTime(time);
@@ -193,17 +228,17 @@ public sealed partial class OrganizationsController
         var config = ReadSchedule(row);
         return new
         {
-            row.Id, row.WorkflowId, row.IsActive, config.Name, config.Zone, config.LocalTime, config.MissedPolicy, config.OverlapPolicy,
+            row.Id, row.WorkflowId, row.IsActive, config.Name, config.Zone, config.LocalTime, config.MissedPolicy, config.OverlapPolicy, config.StartDate,
             Lead = canManage ? config.Lead : null,
             NextRunAt = row.IsActive ? (DateTimeOffset?)config.NextRunAt : null
         };
     }
 
     private sealed record ScheduleConfig(string Name, string Zone, TimeOnly LocalTime, string MissedPolicy, string OverlapPolicy,
-        LeadInput Lead, Guid ActorId, DateTimeOffset NextRunAt);
+        LeadInput Lead, Guid ActorId, DateTimeOffset NextRunAt, DateOnly? StartDate = null);
     public sealed record ScheduleRequest([Required, StringLength(160)] string Name, Guid WorkflowId,
         [Required, StringLength(100)] string TimeZone, [Required, StringLength(5)] string LocalTime,
         [Required, StringLength(12)] string MissedPolicy, [Required, StringLength(12)] string OverlapPolicy,
-        [Required] LeadInput Lead, bool Active);
+        [Required] LeadInput Lead, bool Active, DateOnly? StartDate = null);
 }
 

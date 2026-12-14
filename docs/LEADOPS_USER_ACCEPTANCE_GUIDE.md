@@ -67,3 +67,6 @@ Approved LeadOps finalization runs through the [SQL outbox worker](WORKFLOW_EXEC
 
 Use `./scripts/Start-LeadOpsTestEnvironment.ps1 -InitializeFixtures` from the repository root, then open the reported application sign-in URL. Sign in as owner@virixa.test using the [protected credential retrieval steps](LEADOPS_TEST_ACCOUNTS.md). Select Summit Business Solutions in the workspace. The fixture includes real workflows, leads, approvals and an active test period. The manual fixture instructions above remain an alternative for a separate temporary tenant.
 
+## Phase 7 refinement walkthrough
+
+Open Setup in the authenticated workspace. Choose a business objective and source, save progress, then configure rules in Workflows. Evaluate sample data before choosing Publish and activate. Submit a synthetic inquiry using an entitled organization, check the resulting rule decisions, and select that execution to finish setup. Use the lead list to inspect activity and notes, and the notification inbox to verify assignment or approval notices. [Customer journey cases](CUSTOMER_JOURNEY_TESTING.md).

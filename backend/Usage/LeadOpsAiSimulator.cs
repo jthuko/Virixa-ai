@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -28,7 +28,9 @@ internal sealed class DevelopmentLeadOpsAiSimulator : ILeadOpsAiSimulator
             "Demo" => "Inquiry mentions a demonstration.",
             _ => "Inquiry requires manual classification."
         };
-        var json = JsonSerializer.Serialize(new LeadOpsAiAnalysis(category, summary));
+        var service = untrustedInquiry.Contains("consulting", StringComparison.OrdinalIgnoreCase) ? "Consulting"
+            : untrustedInquiry.Contains("implementation", StringComparison.OrdinalIgnoreCase) ? "Implementation" : null;
+        var json = JsonSerializer.Serialize(new LeadOpsAiAnalysis(category, summary, service));
         var output = Encoding.UTF8.GetByteCount(json);
         if (output > outputLimit) throw new InvalidOperationException("Simulator output budget exceeded.");
         return Task.FromResult(new SimulatedAiResponse(json, Encoding.UTF8.GetByteCount(untrustedInquiry), output));
@@ -36,5 +38,5 @@ internal sealed class DevelopmentLeadOpsAiSimulator : ILeadOpsAiSimulator
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-internal sealed record LeadOpsAiAnalysis(string Category, string Summary);
+internal sealed record LeadOpsAiAnalysis(string Category, string Summary, string? RequestedService);
 

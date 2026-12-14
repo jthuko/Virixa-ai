@@ -30,13 +30,13 @@ public sealed class PaidEntitlements(AppDbContext db, IWebHostEnvironment enviro
                     && (allowValidationEntitlements || !payment.StripePaymentId.StartsWith("virixa_fixture_"))
                     && payment.Currency == plan.Currency && payment.Amount >= plan.MonthlyPrice
                     && payment.CreatedAt >= period.StartsAt && payment.CreatedAt < period.EndsAt)
-            select new PaidPeriod(period.Id, period.StartsAt, period.EndsAt, plan.MonthlyWorkflowExecutions, plan.MonthlyAiCredits, plan.MaxActiveWorkflows)
+            select new PaidPeriod(period.Id, period.StartsAt, period.EndsAt, plan.MonthlyWorkflowExecutions, plan.MonthlyAiCredits, plan.MaxActiveWorkflows, subscription.StripeSubscriptionId!.StartsWith("virixa_fixture_"))
         ).Take(2).ToListAsync(cancellationToken);
 
         return paidPeriods.Count == 1 ? paidPeriods[0] : null;
     }
 
     internal sealed record PaidPeriod(Guid Id, DateTimeOffset StartsAt, DateTimeOffset EndsAt,
-        int MonthlyWorkflowExecutions, decimal MonthlyAiCredits, int MaxActiveWorkflows);
+        int MonthlyWorkflowExecutions, decimal MonthlyAiCredits, int MaxActiveWorkflows, bool IsValidationFixture);
 
 }

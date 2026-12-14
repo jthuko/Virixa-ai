@@ -1,101 +1,81 @@
 import { Link } from "react-router-dom";
 import { PageShell } from "../ui/page-shell";
-import { SectionHeading } from "../ui/section-heading";
-
 import { SolutionCards } from "../ui/solution-cards";
 
-const steps = [
-  "Choose a business automation solution",
-  "Connect your existing business systems",
-  "Configure your business rules",
-  "Activate and monitor your automation",
+const benefits = [
+  ["Keep inquiries from getting lost", "Collect leads from manual entry, website forms and signed webhooks in one workspace."],
+  ["Route leads consistently", "Score inquiries against your criteria and assign them to an eligible team member."],
+  ["Review important decisions", "Require a person to approve a workflow step and inspect the recorded outcome."],
 ];
 
-const features = [
-  "Rules-first automation", "Selective AI processing", "Predictable usage costs",
-  "Human approval checkpoints", "Complete execution history", "Business system integrations", "Organization-level security",
+const questions = [
+  ["Which lead sources are supported?", "LeadOps supports manual entry, server-side website forms and authenticated webhooks. Website and webhook setups require a signing key."],
+  ["Who can see my leads?", "Access to the workspace is scoped to organization membership. Administrative actions require an authorized role."],
+  ["How is usage tracked?", "The workspace shows the workflow allowance, reserved and consumed runs, and available AI credits. Production plans and pricing are pending."],
+  ["Is AI available in production?", "The local test environment includes a development simulator for ambiguous inquiries. Production AI availability has yet to be announced."],
 ];
 
 export function LandingPage() {
-  return (
-    <PageShell>
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-5 lg:px-8">
-          <Link className="text-xl font-bold tracking-tight" to="/">Virixa<span className="text-sky-700"> AI</span></Link>
-          <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-5 text-sm font-semibold">
-            <a className="hover:text-sky-700" href="#solutions">Solutions</a>
-            <a className="hover:text-sky-700" href="#pricing">Pricing</a>
-            <Link className="rounded-full border border-slate-300 px-4 py-2 hover:border-sky-600" to="/login">Sign in</Link>
-          </nav>
+  return <PageShell>
+    <header className="border-b border-slate-200 bg-white">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-5">
+        <Link to="/" className="text-xl font-bold">Virixa <span className="text-sky-700">AI</span></Link>
+        <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-4 text-sm font-semibold">
+          <a href="#solutions">Solutions</a><a href="#faq">FAQ</a><Link to="/login">Sign in</Link>
+        </nav>
+      </div>
+    </header>
+    <main id="main-content">
+      <section className="border-b border-sky-100 bg-sky-50">
+        <div className="mx-auto grid max-w-7xl items-center gap-12 px-6 py-16 lg:grid-cols-[1.2fr_1fr] lg:py-24">
+          <div>
+            <h1 className="max-w-3xl text-4xl font-semibold tracking-tight text-slate-950 sm:text-6xl">Automate your business. Not just your tasks.</h1>
+            <p className="mt-5 max-w-xl text-lg leading-8 text-slate-700">LeadOps captures sales inquiries, qualifies them against your business rules, and sends them to the right person. Your team reviews decisions that require approval.</p>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <Link to="/dashboard-preview" className="virixa-button">View product preview</Link>
+              <Link to="/signup" className="virixa-button-secondary">Create an account</Link>
+            </div>
+          </div>
+          <div className="virixa-panel">
+            <h2 className="font-semibold text-slate-950">How an inquiry moves through LeadOps</h2>
+            <ol className="mt-4 list-decimal space-y-3 pl-6 text-slate-700">
+              <li>Capture the inquiry and its source.</li>
+              <li>Apply your criteria and routing rules.</li>
+              <li>Request approval when the workflow requires it.</li>
+              <li>Record the assignment and the execution outcome.</li>
+            </ol>
+          </div>
         </div>
-      </header>
-
-      <main>
-        <section className="bg-slate-950 text-white">
-          <div className="mx-auto grid max-w-7xl gap-12 px-6 py-20 lg:grid-cols-[1.15fr_0.85fr] lg:items-center lg:px-8 lg:py-28">
-            <div>
-              <p className="text-sm font-semibold text-sky-300">Business workflow automation</p>
-              <h1 className="mt-4 max-w-xl text-5xl font-semibold tracking-tight sm:text-6xl">Automate your business. Not just your tasks.</h1>
-              <p className="mt-6 max-w-xl text-lg leading-8 text-slate-300">Virixa AI combines business rules and selective AI to streamline repetitive operations while keeping your team in control.</p>
-              <div className="mt-8 flex flex-wrap gap-3">
-                <a href="#solutions" className="rounded-full bg-sky-300 px-5 py-3 font-semibold text-slate-950 hover:bg-sky-200">Explore solutions</a>
-                <Link to="/dashboard-preview" className="rounded-full border border-slate-600 px-5 py-3 font-semibold hover:border-sky-300">View dashboard preview</Link>
-              </div>
-            </div>
-            <div className="rounded-3xl border border-slate-700 bg-slate-900 p-6 sm:p-8">
-              <p className="font-semibold text-sky-300">Example LeadOps workflow</p>
-              <ol className="mt-5 space-y-3">
-                {["Capture a lead", "Evaluate qualification rules", "Request approval when required", "Assign and record the outcome"].map((step, index) => (
-                  <li key={step} className="flex items-center gap-4 rounded-xl border border-slate-700 px-4 py-3">
-                    <span className="text-sm tabular-nums text-sky-300">{index + 1}.</span>{step}
-                  </li>
-                ))}
-              </ol>
-            </div>
-          </div>
-        </section>
-
-        <section id="solutions" className="mx-auto max-w-7xl scroll-mt-6 px-6 py-16 lg:px-8">
-          <SectionHeading eyebrow="Solutions" title="Business automation solutions" description="Choose a solution built around a specific business process." />
-          <div className="mt-8"><SolutionCards /></div>
-        </section>
-
-        <section className="border-y border-slate-200 bg-white">
-          <div className="mx-auto grid max-w-7xl gap-10 px-6 py-14 md:grid-cols-2 lg:px-8">
-            <div>
-              <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
-              <ol className="mt-5 list-decimal space-y-3 pl-6 text-slate-700">
-                {steps.map((step) => <li key={step}>{step}</li>)}
-              </ol>
-            </div>
-            <div>
-              <h2 className="text-3xl font-semibold tracking-tight">Why Virixa AI</h2>
-              <p className="mt-3 text-slate-600">What we’re building into the platform.</p>
-              <ul className="mt-4 grid gap-2 text-slate-700 sm:grid-cols-2">
-                {features.map((feature) => <li key={feature} className="border-l-2 border-sky-300 pl-3">{feature}</li>)}
-              </ul>
-            </div>
-          </div>
-        </section>
-
-        <section id="pricing" className="mx-auto max-w-7xl scroll-mt-6 px-6 py-16 lg:px-8">
-          <div className="rounded-2xl border border-sky-200 bg-sky-50 p-7 sm:p-10">
-            <h2 className="text-3xl font-semibold tracking-tight">Pricing</h2>
-            <p className="mt-3 max-w-2xl text-slate-700">Business automation pricing will be announced before subscriptions open. Plans will include defined workflow and AI usage allowances.</p>
-          </div>
-        </section>
-      </main>
-
-      <footer className="border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-4 px-6 py-6 text-sm text-slate-700 lg:px-8">
-          <span>Virixa AI</span>
-          <nav aria-label="Footer" className="flex flex-wrap gap-4">
-            <Link to="/privacy-policy">Privacy Policy</Link>
-            <Link to="/terms">Terms of Service</Link>
-            <Link to="/contact">Contact</Link>
-          </nav>
+      </section>
+      <section id="solutions" className="mx-auto max-w-7xl scroll-mt-6 px-6 py-14">
+        <h2 className="text-3xl font-semibold tracking-tight">Business automation solutions</h2>
+        <p className="mt-3 text-slate-700">LeadOps is the first solution. InvoiceOps and OnboardOps are upcoming.</p>
+        <div className="mt-6"><SolutionCards /></div>
+      </section>
+      <section className="border-y border-slate-200 bg-white">
+        <div className="mx-auto max-w-7xl px-6 py-14">
+          <h2 className="text-3xl font-semibold tracking-tight">Give every inquiry a clear next step</h2>
+          <dl className="mt-6 grid gap-6 sm:grid-cols-3">
+            {benefits.map(([title, detail]) => <div key={title}>
+              <dt className="font-semibold">{title}</dt><dd className="mt-2 text-slate-700">{detail}</dd>
+            </div>)}
+          </dl>
         </div>
-      </footer>
-    </PageShell>
-  );
+      </section>
+      <section id="faq" className="mx-auto max-w-7xl px-6 py-14">
+        <h2 className="mb-5 text-3xl font-semibold tracking-tight">Frequently asked questions</h2>
+        <div className="max-w-3xl divide-y divide-slate-200 border-y border-slate-200">
+          {questions.map(([question, answer]) => <details key={question} className="py-4">
+            <summary className="cursor-pointer font-semibold">{question}</summary><p className="mt-3 text-slate-700">{answer}</p>
+          </details>)}
+        </div>
+        <div id="pricing" className="mt-8"><Link to="/contact" className="virixa-button-secondary">Ask about availability</Link></div>
+      </section>
+    </main>
+    <footer className="border-t border-slate-200 bg-white">
+      <nav aria-label="Footer" className="mx-auto flex max-w-7xl flex-wrap gap-5 px-6 py-6 text-sm text-slate-700">
+        <Link to="/privacy-policy">Privacy Policy</Link><Link to="/terms">Terms of Service</Link><Link to="/contact">Contact</Link>
+      </nav>
+    </footer>
+  </PageShell>;
 }

@@ -63,27 +63,42 @@ internal sealed class LeadOpsApprovalWork(
         }
     }
 
-    private async Task<List<OutboxMessage>> Claim(int localLimit, CancellationToken ct)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        await db.Database.ExecuteSqlRawAsync("""
+    internal static Task LockClaims(AppDbContext db, CancellationToken ct) =>
+        db.Database.ExecuteSqlRawAsync("""
             DECLARE @result int;
             EXEC @result = sys.sp_getapplock @Resource = 'Virixa:LeadOps:Claim',
                 @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 3000;
             IF @result < 0 THROW 51002, 'LeadOps claim lock unavailable', 1;
             """, ct);
+
+    internal static IQueryable<OutboxMessage> OpenWork(AppDbContext db) => db.Set<OutboxMessage>().Where(item =>
+        item.DispatchedAt == null && (item.MessageType == MessageType || item.MessageType == OrganizationsController.QueuedIntakeMessage
+            || item.MessageType == LeadOpsOrchestration.MessageType));
+
+    internal static IQueryable<OutboxMessage> ActiveLeases(AppDbContext db, DateTimeOffset now) =>
+        OpenWork(db).Where(item => item.LeaseOwnerId != null && item.LeaseExpiresAt > now);
+
+    internal static int GlobalConcurrency(IConfiguration settings) =>
+        Math.Clamp(settings.GetValue("LeadOps:GlobalWorkerConcurrency", 16), 1, 128);
+
+    internal static int OrganizationConcurrency(IConfiguration settings) =>
+        Math.Clamp(settings.GetValue("LeadOps:OrganizationWorkerConcurrency", 1), 1, GlobalConcurrency(settings));
+
+    private async Task<List<OutboxMessage>> Claim(int localLimit, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await LockClaims(db, ct);
         var now = DateTimeOffset.UtcNow;
-        var open = db.Set<OutboxMessage>().Where(item => item.DispatchedAt == null
-            && (item.MessageType == MessageType || item.MessageType == OrganizationsController.QueuedIntakeMessage));
+        var open = OpenWork(db);
         QueueDepth.Record(await open.CountAsync(ct));
-        var active = open.Where(item => item.LeaseOwnerId != null && item.LeaseExpiresAt > now);
-        var globalLimit = Math.Clamp(configuration.GetValue("LeadOps:GlobalWorkerConcurrency", 16), 1, 128);
-        var tenantLimit = Math.Clamp(configuration.GetValue("LeadOps:OrganizationWorkerConcurrency", 1), 1, globalLimit);
+        var active = ActiveLeases(db, now);
+        var globalLimit = GlobalConcurrency(configuration);
+        var tenantLimit = OrganizationConcurrency(configuration);
         var available = Math.Min(localLimit, globalLimit - await active.CountAsync(ct));
         if (available <= 0) return [];
-        var due = open.Where(item => item.AvailableAt <= now
+        var due = open.Where(item => item.MessageType != LeadOpsOrchestration.MessageType && item.AvailableAt <= now
             && (item.LeaseOwnerId == null || item.LeaseExpiresAt <= now)
             && active.Count(leased => leased.OrganizationId == item.OrganizationId) < tenantLimit);
         var batch = await due.Where(candidate => candidate.Id == due
@@ -139,7 +154,7 @@ internal sealed class LeadOpsApprovalWork(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var usage = scope.ServiceProvider.GetRequiredService<UsageAccounting>();
         var entitlements = scope.ServiceProvider.GetRequiredService<PaidEntitlements>();
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await usage.LockOrganization(candidate.OrganizationId, cancellationToken);
         var now = DateTimeOffset.UtcNow;
         var message = await db.Set<OutboxMessage>().SingleOrDefaultAsync(item =>
@@ -239,7 +254,9 @@ internal sealed class LeadOpsApprovalWork(
     private static async Task<bool> CanFinalize(AppDbContext db, PaidEntitlements entitlements, ApprovalRequest approval,
         WorkflowExecution execution, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        if (await entitlements.FindCurrent(execution.OrganizationId, now, cancellationToken) is null) return false;
+        if (await entitlements.FindCurrent(execution.OrganizationId, now, cancellationToken) is null
+            || !await db.Set<Organization>().AnyAsync(item => item.Id == execution.OrganizationId && item.Status == Active, cancellationToken))
+            return false;
         if (!await db.Set<Workflow>().AnyAsync(item => item.OrganizationId == execution.OrganizationId &&
                 item.Id == execution.WorkflowId && item.Status == Active, cancellationToken)) return false;
         return await db.Set<OrganizationMember>().AnyAsync(member => member.OrganizationId == execution.OrganizationId &&

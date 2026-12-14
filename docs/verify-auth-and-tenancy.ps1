@@ -1,4 +1,8 @@
-param([string]$ApiAssembly, [switch]$WorkerReliability)
+param(
+    [string]$ApiAssembly,
+    [switch]$WorkerReliability,
+    [ValidateRange(1, 10000)][int]$PlatformDailyWorkflowLimit = 100
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -8,7 +12,7 @@ $origin = 'http://127.0.0.1:5198'
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
 $env:ASPNETCORE_URLS = $origin
 $env:LeadOps__EnableValidationEntitlements = "true"
-$env:Usage__PlatformDailyWorkflowLimit = "100"
+$env:Usage__PlatformDailyWorkflowLimit = "$PlatformDailyWorkflowLimit"
 $env:ConnectionStrings__DefaultConnection = 'Server=localhost;Database=VirixaAI_Validation;Integrated Security=True;TrustServerCertificate=True'
 $run = [guid]::NewGuid().ToString('N')
 $password = [guid]::NewGuid().ToString('N') + '!aA2'
@@ -471,6 +475,7 @@ IF DB_NAME() <> 'VirixaAI_Validation' THROW 51000, 'Unexpected database', 1;
 BEGIN TRANSACTION;
 DECLARE @fixture uniqueidentifier = (SELECT Id FROM dbo.Organizations WHERE Name = '$fixtureName');
 DELETE FROM dbo.OutboxMessages WHERE OrganizationId = @fixture;
+DELETE FROM dbo.Notifications WHERE OrganizationId = @fixture;
 DELETE FROM dbo.LeadActivities WHERE OrganizationId = @fixture;
 DELETE FROM dbo.Leads WHERE OrganizationId = @fixture;
 DELETE FROM dbo.ApprovalRequests WHERE OrganizationId = @fixture;

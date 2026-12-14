@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { browser, origin, email, password } = JSON.parse(Buffer.concat(input).toString("utf8"));
+const { browser, origin, email, password, captureDirectory } = JSON.parse(Buffer.concat(input).toString("utf8"));
 const profile = await mkdtemp(join(tmpdir(), "virixa-browser-"));
 const chrome = spawn(browser, [
   "--headless=new", "--remote-debugging-port=0", "--no-first-run",
@@ -67,6 +67,9 @@ async function verify(port, width, mobile) {
     await call("Network.enable");
     await call("Network.clearBrowserCookies");
     await call("Emulation.setDeviceMetricsOverride", { width, height: mobile ? 844 : 1000, mobile, deviceScaleFactor: 1 });
+    await call("Page.navigate", { url: origin + "/" });
+    await waitFor(() => evaluate("document.body.innerText.includes('Automate your business.')"), "Public landing page");
+    if (!await evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")) throw new Error("Public page exceeds viewport");
     await call("Page.navigate", { url: origin + "/login" });
     await waitFor(() => evaluate("!!document.querySelector('input[type=password]')"), "Sign-in form");
     await evaluate("(" + ((user, pass) => {
@@ -83,14 +86,24 @@ async function verify(port, width, mobile) {
     await waitFor(() => evaluate("document.body.innerText.includes('Sign out') && document.body.innerText.includes('Summit Business Solutions')"), "Authenticated Summit workspace");
 
     for (const [route, content] of [
-      ["/workflows", "UAT / Human approval"], ["/leads", "Synthetic inquiry"],
-      ["/executions", "manual"], ["/approvals", "Pending"], ["/usage", "AI credits available"],
+      ["/dashboard", "Active workflows"], ["/onboarding", "Choose an objective"], ["/workflows", "UAT / Human approval"], ["/leads", "Synthetic inquiry"],
+      ["/executions", "manual"], ["/approvals", "Pending"], ["/usage", "AI credits available"], ["/schedules", "New daily schedule"],
+      ["/integrations", "Private n8n"], ["/notifications", "unread"], ["/billing", "Billing period ends"], ["/settings", "Save settings"],
     ]) {
       await evaluate("document.querySelector('nav a[href=" + JSON.stringify(route) + "]').click()");
       await waitFor(() => evaluate("location.pathname === " + JSON.stringify(route) + " && document.body.innerText.includes(" + JSON.stringify(content) + ")"), route);
       const fits = await evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1");
       if (!fits) throw new Error(route + " exceeds the " + width + "px viewport");
+      if (captureDirectory && route === "/dashboard") {
+        await mkdir(captureDirectory, { recursive: true });
+        const capture = await call("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+        await writeFile(join(captureDirectory, "phase-7-overview-" + width + ".png"), Buffer.from(capture.data, "base64"));
+      }
     }
+    await call("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await call("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    if (!await evaluate("document.activeElement?.matches(':focus-visible') && getComputedStyle(document.activeElement).outlineStyle !== 'none'"))
+      throw new Error("Keyboard focus indicator was not visible");
     await evaluate("Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Sign out').click()");
     await waitFor(() => evaluate("location.pathname === '/login'"), "Sign out");
     console.log("Authenticated Chrome journey passed at " + width + "px");

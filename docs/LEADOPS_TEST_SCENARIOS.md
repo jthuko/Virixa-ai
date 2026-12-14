@@ -1,4 +1,4 @@
-﻿# LeadOps test scenarios
+# LeadOps test scenarios
 
 | Case | Verification |
 | --- | --- |
@@ -9,3 +9,17 @@
 | Relational integrity and SQL accounting | Run verify-relational-integrity.sql and the UsageAccounting.SqlServer project against VirixaAI_Validation. |
 | Authenticated visual smoke | Run scripts/Test-LeadOpsBrowser.ps1 with the UAT stack running and Chrome installed. |
 
+
+## Verification script equivalents
+
+| Requested check | Reusable implementation |
+| --- | --- |
+| Submit-TestLead, Submit-SignedTestLead | PowerShell scripts of the requested names. Both support asynchronous submission. |
+| Test-DuplicateLead, Test-InvalidWebhookSignature | The combined API regression covers same-key replay, contact deduplication, changed payload and invalid signatures. |
+| Test-WorkflowAdmission, Test-TenantIsolation | The persistent environment check and combined API regression cover admission and tenant scope. |
+| Test-ApprovalFlow | The combined API regression and its -WorkerReliability cases exercise all approval outcomes and continuations. |
+| Test-UsageReservations | The UsageAccounting.SqlServer project runs 20 SQL assertions. The existing relational and API suites cover parent relationships, accounting and side effects. |
+| Test-AmbiguousLead, Test-N8nIntegration | PowerShell scripts of the requested names against the managed UAT stack. |
+| Scheduled executions and worker claims | Test-LeadOpsSchedules.ps1 and Test-LeadOpsWorkerLease.ps1. |
+
+When the shared local catalog already contains the load benchmark, pass `-PlatformDailyWorkflowLimit 1200` to the combined API regression. Use `./scripts/Test-LeadOpsTrafficLimits.ps1` to verify rate limiting, queue backpressure, Retry-After and release on cancellation. It temporarily restarts only the managed UAT API.

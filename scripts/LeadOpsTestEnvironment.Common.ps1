@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $script:UatRoot = Split-Path -Parent $PSScriptRoot
 $script:UatState = Join-Path $env:LOCALAPPDATA 'Virixa\LeadOpsUat'
 $script:UatCredentials = Join-Path $script:UatState 'credentials.clixml'
@@ -49,7 +49,7 @@ function Invoke-UatCommand([string]$Action, [hashtable]$Passwords) {
 }
 
 function Test-UatHttp([string]$Url) {
-    try { (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 4).StatusCode -eq 200 }
+    try { (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 12).StatusCode -eq 200 }
     catch { $false }
 }
 
@@ -62,7 +62,7 @@ function Test-UatPort([int]$Port) {
 
 
 function Get-UatSignedWorkflow {
-    $query = "SET NOCOUNT ON; SELECT CONVERT(varchar(36),Id) FROM dbo.Workflows WHERE OrganizationId='88bb02fd-c9aa-4c5f-bec7-000000000001' AND Name='UAT / Signed webhook and website intake';"
+    $query = "SET NOCOUNT ON; SELECT CONVERT(varchar(36),WorkflowId) FROM dbo.WorkflowVersions WHERE OrganizationId='88bb02fd-c9aa-4c5f-bec7-000000000001' AND VersionNumber=1 AND JSON_VALUE(ConfigurationJson,'$.Name')='UAT / Signed webhook and website intake';"
     $result = @(& sqlcmd -S localhost -E -C -I -b -W -h -1 -d VirixaAI_Validation -Q $query | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if ($LASTEXITCODE -ne 0 -or $result.Count -gt 1) { throw 'Could not resolve the Summit signed workflow.' }
     if ($result.Count -eq 1) { return [guid]$result[0] }
@@ -93,6 +93,3 @@ function New-UatSession([string]$Account = 'owner') {
     Invoke-RestMethod -Uri "$url/api/auth/login" -Method Post -WebSession $session -Headers @{ 'X-CSRF-Token' = $csrf.token } -ContentType 'application/json' -Body $body -TimeoutSec 10 | Out-Null
     return $session
 }
-
-
-

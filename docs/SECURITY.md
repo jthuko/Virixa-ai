@@ -12,3 +12,7 @@
 In a fresh local build, development Swagger published only Health. The eight retired controller routes and sampled private paths returned 404. Active browser pages had no credential submission or payment success screens. The public preview left browser cookies and storage empty. The current application has no billable provider route or execution worker.
 
 The reviewed schema has tenant-scoped foreign keys and restricted business deletes. Runtime tenant authorization, a secret resolver, and SQL-backed tenant and usage integration tests are still pending. The same-tenant execution/version, usage/execution, and allocation/billing period gaps are tracked in [Phase 5 validation](PHASE_5_VALIDATION.md). Require secret references and redacted responses and logs before enabling integration endpoints.
+
+## Phase 7 hardening
+
+Organization scope and server roles govern onboarding, workflow drafts, notifications, lead notes and reassignment. Callback reconciliation remains tied to an authenticated execution correlation. The local dependency check prompted same-major Next.js and React Router fixes. Production configuration and commercial dependencies still require review. [Phase 7 validation](PHASE_7_VALIDATION.md).

@@ -1,5 +1,5 @@
-﻿[CmdletBinding()]
-param([switch]$InitializeFixtures, [ValidateSet(3000,3002)][int]$FrontendPort = 3000)
+[CmdletBinding()]
+param([switch]$InitializeFixtures, [switch]$RestartApi, [ValidateSet(3000,3002)][int]$FrontendPort = 3000)
 
 . (Join-Path $PSScriptRoot 'LeadOpsTestEnvironment.Common.ps1')
 Get-Command dotnet,node,npm.cmd,sqlcmd -ErrorAction Stop | Out-Null
@@ -45,6 +45,11 @@ $startupLock = [IO.File]::Open((Join-Path $script:UatState 'startup.lock'), 'Ope
 try {
     $backend = Find-UatProcess 'backend' $apiUrl '/Health'
     $web = Find-UatProcess 'frontend' $frontendUrl '/login'
+    if ($backend -and ($RestartApi -or $InitializeFixtures)) {
+        Stop-Process -Id $backend.Id
+        $backend.WaitForExit()
+        $backend = $null
+    }
     if (-not $backend) { Build-UatApi }
     Invoke-UatCommand 'check'
     if ($InitializeFixtures) { & (Join-Path $PSScriptRoot 'Initialize-LeadOpsTestEnvironment.ps1') -UseExistingBuild }
@@ -75,5 +80,3 @@ try {
     if (Test-UatHttp "$apiUrl/Health/n8n") { Write-Host 'Local n8n health passed.' }
     else { Write-Warning 'Local n8n is unavailable. Deterministic LeadOps is available.' }
 } finally { $startupLock.Dispose() }
-
-

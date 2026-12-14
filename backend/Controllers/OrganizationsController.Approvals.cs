@@ -26,10 +26,24 @@ public sealed partial class OrganizationsController
 
         var recent = await approvals.OrderByDescending(item => item.RequestedAt).ThenBy(item => item.Id).Take(100)
             .Select(item => new { item.Id, item.WorkflowExecutionId, item.Status, item.AssignedToUserId,
-                item.RequestedAt, item.ResolvedAt, item.DecisionReason, item.ResolvedByUserId }).ToListAsync(cancellationToken);
+                item.RequestedAt, item.ResolvedAt, item.DecisionReason, item.ResolvedByUserId,
+                Lead = db.Set<LeadActivity>().Where(activity => activity.OrganizationId == organizationId
+                    && activity.WorkflowExecutionId == item.WorkflowExecutionId && activity.ActivityType == "ApprovalRequested")
+                    .Join(db.Set<Lead>(), activity => new { activity.OrganizationId, activity.LeadId },
+                        lead => new { lead.OrganizationId, LeadId = lead.Id }, (_, lead) => new { lead.Id, lead.FullName })
+                    .FirstOrDefault(),
+                Execution = leadOps.Where(run => run.Id == item.WorkflowExecutionId).Select(run => new
+                {
+                    run.Status,
+                    WorkflowName = db.Set<Workflow>().Where(row => row.OrganizationId == organizationId && row.Id == run.WorkflowId)
+                        .Select(row => row.Name).Single()
+                }).FirstOrDefault()
+            }).ToListAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
         return Ok(recent.Select(item => new
         {
-            item.Id, item.WorkflowExecutionId, item.Status, item.AssignedToUserId, item.RequestedAt, item.ResolvedAt,
+            item.Id, item.WorkflowExecutionId, item.AssignedToUserId, item.RequestedAt, item.ResolvedAt, item.Lead, item.Execution,
+            Status = item.Status == "Pending" && item.RequestedAt.Add(ApprovalLifetime) <= now ? "Expired" : item.Status,
             item.DecisionReason, item.ResolvedByUserId, ExpiresAt = item.RequestedAt.Add(ApprovalLifetime)
         }));
     }
@@ -42,7 +56,7 @@ public sealed partial class OrganizationsController
         if (request.Decision is not ("Approved" or "Rejected") || string.IsNullOrWhiteSpace(request.Reason))
             return BadRequest("An approval or rejection and a decision reason are required.");
 
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await usage.LockOrganization(organizationId, cancellationToken);
         var role = await GetRole(organizationId, cancellationToken);
         if (role is null) return NotFound();
@@ -98,7 +112,7 @@ public sealed partial class OrganizationsController
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> CancelLeadOpsExecution(Guid organizationId, Guid executionId, CancellationToken cancellationToken)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await usage.LockOrganization(organizationId, cancellationToken);
         var role = await GetRole(organizationId, cancellationToken);
         if (role is null) return NotFound();
@@ -116,6 +130,21 @@ public sealed partial class OrganizationsController
             await CompleteApproval(approval, "Cancelled", UserId, "Execution cancelled by an authorized operator.", now, cancellationToken);
         else if (approval?.Status == "Approved" && execution.Status is "Queued" or "RetryScheduled")
             await LeadOpsApprovalWork.Cancel(db, approval, execution, UserId, now, cancellationToken);
+        else if (execution.Status == "OrchestrationQueued")
+        {
+            var key = LeadOpsOrchestration.Operation(execution.Id);
+            var dispatch = await db.Set<OutboxMessage>().SingleOrDefaultAsync(item => item.OrganizationId == organizationId
+                && item.OperationKey == key && item.MessageType == LeadOpsOrchestration.MessageType
+                && item.DispatchedAt == null && item.LeaseOwnerId == null, cancellationToken);
+            if (dispatch is null) return Conflict("The dispatch is no longer waiting to start.");
+
+            LeadOpsOrchestration.MarkDone(dispatch, execution, "Cancelled", null, now);
+            db.Add(new AuditLog
+            {
+                OrganizationId = organizationId, UserId = UserId, EntityId = execution.Id, EntityType = nameof(WorkflowExecution),
+                CorrelationId = execution.CorrelationId, Action = "LeadOpsOrchestrationCancelled"
+            });
+        }
         else if (execution.Status is not ("Queued" or "RetryScheduled") ||
             !await CancelQueuedIntake(execution, UserId, now, cancellationToken))
             return Conflict("The execution cannot be cancelled in its current state.");

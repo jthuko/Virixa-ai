@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([switch]$RequireFreshFixtures)
 . (Join-Path $PSScriptRoot 'LeadOpsTestEnvironment.Common.ps1')
 Invoke-UatCommand 'check'
@@ -73,13 +73,14 @@ foreach ($test in @(
     @{ Name = 'unpaid'; Status = 402 },
     @{ Name = 'expired'; Status = 402 },
     @{ Name = 'exhausted'; Status = 409 },
-    @{ Name = 'aiexhausted'; Status = 200 }
+    @{ Name = 'aiexhausted'; Status = 200; Workflow = 'UAT / Deterministic with zero AI allowance' }
 )) {
     $session = SignIn-Uat $test.Name
     $tenant = @(Send-UatRequest $session '/api/organizations')[0]
     $tenantRoot = "/api/organizations/$($tenant.id)"
     $available = @(Send-UatRequest $session "$tenantRoot/leadops/workflows")
-    $workflow = if ($available.Count) { $available[0].id } else { [guid]::Empty }
+    $selected = if ($test.Workflow) { $available | Where-Object name -eq $test.Workflow } else { $available | Select-Object -First 1 }
+    $workflow = if ($selected) { $selected.id } else { [guid]::Empty }
     $result = Send-UatRequest $session "$tenantRoot/leadops/workflows/$workflow/leads" 'Post' @{ name = 'Admission verification'; email = 'uat-verification@summit.example.test' } -Status $test.Status -Key 'uat-admission-verification'
     if ($test.Status -eq 200) {
         $balance = Send-UatRequest $session "$tenantRoot/usage"
@@ -87,7 +88,3 @@ foreach ($test in @(
     }
 }
 Write-Host 'Owner login, scoped LeadOps data, paid balances, tenant isolation and four admission scenarios passed.'
-
-
-
-

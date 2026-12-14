@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -25,7 +25,7 @@ public sealed class OrchestrationCallbacksController(AppDbContext db, UsageAccou
         if (request.Status is not ("Succeeded" or "Failed") || request.EventId == Guid.Empty
             || request.SentAt == default || (request.SentAt - DateTimeOffset.UtcNow).Duration() > TimeSpan.FromMinutes(5)) return BadRequest();
 
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         await usage.LockOrganization(request.OrganizationId, ct);
         var operation = LeadOpsOrchestration.Operation(request.ExecutionId);
         var message = await db.Set<OutboxMessage>().SingleOrDefaultAsync(row => row.OrganizationId == request.OrganizationId

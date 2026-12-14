@@ -14,8 +14,8 @@ import { TermsPage } from "./pages/footer/terms-page";
 import { ContactPage } from "./pages/footer/contact-page";
 
 const views: Record<string, LeadOpsView> = {
-  "/dashboard": "overview", "/workflows": "workflows", "/leads": "leads", "/executions": "executions",
-  "/approvals": "approvals", "/schedules": "schedules", "/integrations": "integrations",
+  "/dashboard": "overview", "/onboarding": "onboarding", "/workflows": "workflows", "/leads": "leads", "/executions": "executions",
+  "/approvals": "approvals", "/schedules": "schedules", "/integrations": "integrations", "/notifications": "notifications",
 };
 
 export function VirixaApp() {

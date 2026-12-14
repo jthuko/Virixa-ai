@@ -60,3 +60,23 @@ The Release build succeeded with zero warnings and errors. The launcher started 
 
 The existing API regression plus the opt-in live worker suite passed transient and permanent failures, restart during retry, a 3-second and 6-second backoff, maximum attempts, cancellation during retry, approver revocation, and entitlement expiration. The three-route queued intake test passed manual, webhook and website execution and same-key replay, with three total workflow charges and zero AI credits used.
 
+
+## December 9 queue, schedule, simulator and n8n verification
+
+The additive migration 20261208224837_AddWorkflowQueueLeaseOwner added one nullable uniqueidentifier column to OutboxMessages. The generated SQL was reviewed before application to VirixaAI_Validation. EF reported no pending model changes after application. With the lease-backed worker, the existing API suite and expanded approval reliability scenarios passed again.
+
+Live schedule validation confirmed an America/Chicago next occurrence, duplicate definition rejection, one missed occurrence recovered and executed, cross-tenant denial, one workflow charge and deactivation. Actual desktop and mobile Chrome sessions verified the existing authenticated workflows, leads, executions, approvals, usage and sign-out journeys at 1440 and 390 pixels.
+
+The bounded simulator regression verified zero AI usage for deterministic leads, a 134-credit simulated result for an ambiguous inquiry, repeat delivery with the same execution, no AI usage when allowance was exhausted, and no automated assignment based on the untrusted instruction. The actual n8n 2.8.4 process used a dedicated loopback profile. Live validation verified human approval before dispatch, header authentication, scoped callback authentication, stale callback denial, duplicate callback acknowledgement with one SQL receipt, and one workflow charge.
+
+## December 10 final regression
+
+- Backend Release build passed with zero warnings and zero errors. Frontend production build, standalone TypeScript and ESLint passed.
+- EF reported no pending model changes. SQL relational verification passed its valid-write fixture and eight rejection cases, then rolled back. All 20 SQL accounting assertions and all four daily scheduling assertions passed.
+- The combined authentication, tenancy, signed intake, approval, restart and reliability regression passed against the latest Release assembly. An earlier run with the regression's default platform cap returned 409 because the existing benchmark had already consumed that cap. The shared isolated catalog run used an explicit -PlatformDailyWorkflowLimit 1200 to leave quota for the new fixture. The tenant's last-unit race and the accounting suite's platform-cap assertion remained active.
+- Two competing workers recovered a killed worker's lease with one lead and one charge. Two scheduler instances produced one occurrence. A real SQL app lock triggered the configured worker timeout, and retry completed the original approved execution.
+- The low-capacity test returned 503 with Retry-After for queue saturation and 429 for the organization intake limit. Cancelling a queued execution released its hold without charge.
+- All three durable intake routes passed execution and replay. Structured service extraction, summary, approval-gated live n8n processing, and authenticated Chrome navigation passed. The same managed stack responded at http://localhost:3000/login and http://localhost:5000/Health after the regression.
+- The final SQL check observed 87 Summit leads after smoke testing, five demonstration workflows and five actionable pending approvals. The reset preview identified six fixture organizations. Destructive reset and password rotation were not run.
+- The local 10, 50 and 100 concurrent request measurements are in [business value validation](LEADOPS_BUSINESS_VALUE_VALIDATION.md).
+The final managed API assembly matched the verified Release assembly by SHA-256. The frontend sign-in page, API health endpoint and n8n readiness endpoint each returned HTTP 200. The n8n webhook rejected unauthenticated dispatch with HTTP 403.
